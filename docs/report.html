@@ -107,7 +107,7 @@ html { scroll-behavior: smooth }
   <div class="setup" id="setup"></div>
   <div class="flows">
     <h2 class="flows-h">How each design works</h2>
-    <p class="muted">Every design has the same outside: a simulated LLM publishes 10 tokens per second per session into a broker, and one app server streams them to browsers over SSE. They differ in how the app server learns about new tokens. Every SSE token carries its broker position as its id, so a reloaded page resumes from the broker on any app instance.</p>
+    <p class="muted">Moving dots are tokens and requests; a hollow dot carries no token (a Pub/Sub nudge, or a consumer being set up). Every design has the same outside: a simulated LLM publishes 10 tokens per second per session into a broker, and one app server streams them to browsers over SSE. They differ in how the app server learns about new tokens. Every SSE token carries its broker position as its id, so a reloaded page resumes from the broker on any app instance.</p>
 
     <figure class="flow">
       <figcaption><span class="tag" style="background:var(--a)">A</span><b>Consumer pool</b><span class="muted">The app polls: each worker blocks on 100 streams at once.</span></figcaption>
@@ -124,10 +124,12 @@ html { scroll-behavior: smooth }
         <text class="nt" x="574" y="66" text-anchor="middle">App server</text><text class="ns" x="574" y="86" text-anchor="middle">Python or Bun</text>
         <text class="ns" x="574" y="112" text-anchor="middle">50 workers,</text><text class="ns" x="574" y="126" text-anchor="middle">1 connection each,</text><text class="ns" x="574" y="140" text-anchor="middle">100 keys each</text>
         <rect class="nd" x="684" y="68" width="72" height="60" rx="8"/><text class="nt" x="720" y="94" text-anchor="middle">Browsers</text><text class="ns" x="720" y="112" text-anchor="middle">× N</text>
-        <line class="ln" x1="132" y1="98" x2="194" y2="98" marker-end="url(#arA)"/><text class="lb" x="163" y="90" text-anchor="middle">XADD</text>
-        <line class="ln" x1="498" y1="80" x2="382" y2="80" marker-end="url(#arA)"/><text class="lb" x="440" y="72" text-anchor="middle">XREAD BLOCK</text><text class="lb dim" x="440" y="96" text-anchor="middle">100 keys per call</text>
-        <line class="ln" x1="382" y1="124" x2="498" y2="124" marker-end="url(#arA)"/><text class="lb" x="440" y="116" text-anchor="middle">new entries</text>
-        <line class="ln" x1="648" y1="98" x2="682" y2="98" marker-end="url(#arA)"/><text class="lb" x="665" y="90" text-anchor="middle">SSE</text>
+        <path id="fA1" class="ln" d="M132,98 L194,98" marker-end="url(#arA)"/><text class="lb" x="163" y="90" text-anchor="middle">XADD</text>
+        <path id="fA2" class="ln" d="M498,80 L382,80" marker-end="url(#arA)"/><text class="lb" x="440" y="72" text-anchor="middle">XREAD BLOCK</text><text class="lb dim" x="440" y="96" text-anchor="middle">100 keys per call</text>
+        <path id="fA3" class="ln" d="M382,124 L498,124" marker-end="url(#arA)"/><text class="lb" x="440" y="116" text-anchor="middle">new entries</text>
+        <path id="fA4" class="ln" d="M648,98 L682,98" marker-end="url(#arA)"/><text class="lb" x="665" y="90" text-anchor="middle">SSE</text>
+      
+        <circle class="dot" r="4" style="fill:var(--a);stroke:var(--panel);stroke-width:1.5"><animateMotion dur="1.2s" repeatCount="indefinite"><mpath href="#fA1"/></animateMotion></circle><circle class="dot" r="4" style="fill:var(--a);stroke:var(--panel);stroke-width:1.5"><animateMotion dur="1.6s" repeatCount="indefinite" keyTimes="0;0.7;1" keyPoints="0;0;1" calcMode="linear"><mpath href="#fA2"/></animateMotion></circle><circle class="dot" r="4" style="fill:var(--a);stroke:var(--panel);stroke-width:1.5"><animateMotion dur="1.6s" repeatCount="indefinite"><mpath href="#fA3"/></animateMotion></circle><circle class="dot" r="4" style="fill:var(--a);stroke:var(--panel);stroke-width:1.5"><animateMotion dur="0.9s" begin="-0.3s" repeatCount="indefinite"><mpath href="#fA4"/></animateMotion></circle>
       </svg></div>
       <p class="flow-note"><b>Cost:</b> every wake-up re-sends all 100 keys, so Valkey does the most work. A new session isn't seen until the blocked worker wakes. On a cluster, the 100 keys must share a hash slot. <b>Reload:</b> the worker reads the key from the oldest position among its connections, and each connection takes what is new to it.</p>
     </figure>
@@ -147,11 +149,13 @@ html { scroll-behavior: smooth }
         <text class="nt" x="574" y="56" text-anchor="middle">App server</text><text class="ns" x="574" y="74" text-anchor="middle">Python or Bun</text>
         <text class="ns" x="574" y="100" text-anchor="middle">1 subscriber</text><text class="ns" x="574" y="114" text-anchor="middle">→ pending sessions</text><text class="ns" x="574" y="128" text-anchor="middle">→ ≤ 300 XREADs per</text><text class="ns" x="574" y="142" text-anchor="middle">pipelined round trip</text>
         <rect class="nd" x="684" y="68" width="72" height="60" rx="8"/><text class="nt" x="720" y="94" text-anchor="middle">Browsers</text><text class="ns" x="720" y="112" text-anchor="middle">× N</text>
-        <line class="ln" x1="132" y1="98" x2="194" y2="98" marker-end="url(#arB)"/><text class="lb" x="163" y="82" text-anchor="middle">XADD +</text><text class="lb" x="163" y="92" text-anchor="middle">PUBLISH</text>
-        <line class="ln" x1="382" y1="62" x2="498" y2="62" marker-end="url(#arB)"/><text class="lb" x="440" y="54" text-anchor="middle">nudge n:&lt;sid&gt;</text>
-        <line class="ln" x1="498" y1="100" x2="382" y2="100" marker-end="url(#arB)"/><text class="lb" x="440" y="92" text-anchor="middle">XREAD tok:&lt;sid&gt;</text>
-        <line class="ln" x1="382" y1="138" x2="498" y2="138" marker-end="url(#arB)"/><text class="lb" x="440" y="130" text-anchor="middle">new entries</text>
-        <line class="ln" x1="648" y1="98" x2="682" y2="98" marker-end="url(#arB)"/><text class="lb" x="665" y="90" text-anchor="middle">SSE</text>
+        <path id="fB1" class="ln" d="M132,98 L194,98" marker-end="url(#arB)"/><text class="lb" x="163" y="82" text-anchor="middle">XADD +</text><text class="lb" x="163" y="92" text-anchor="middle">PUBLISH</text>
+        <path id="fB2" class="ln" d="M382,62 L498,62" marker-end="url(#arB)"/><text class="lb" x="440" y="54" text-anchor="middle">nudge n:&lt;sid&gt;</text>
+        <path id="fB3" class="ln" d="M498,100 L382,100" marker-end="url(#arB)"/><text class="lb" x="440" y="92" text-anchor="middle">XREAD tok:&lt;sid&gt;</text>
+        <path id="fB4" class="ln" d="M382,138 L498,138" marker-end="url(#arB)"/><text class="lb" x="440" y="130" text-anchor="middle">new entries</text>
+        <path id="fB5" class="ln" d="M648,98 L682,98" marker-end="url(#arB)"/><text class="lb" x="665" y="90" text-anchor="middle">SSE</text>
+      
+        <circle class="dot" r="4" style="fill:var(--b);stroke:var(--panel);stroke-width:1.5"><animateMotion dur="1.0s" repeatCount="indefinite"><mpath href="#fB1"/></animateMotion></circle><circle class="dot" r="3.5" style="fill:var(--panel);stroke:var(--b);stroke-width:1.5"><animateMotion dur="1.0s" begin="-0.2s" repeatCount="indefinite"><mpath href="#fB2"/></animateMotion></circle><circle class="dot" r="4" style="fill:var(--b);stroke:var(--panel);stroke-width:1.5"><animateMotion dur="1.0s" begin="-0.4s" repeatCount="indefinite"><mpath href="#fB3"/></animateMotion></circle><circle class="dot" r="4" style="fill:var(--b);stroke:var(--panel);stroke-width:1.5"><animateMotion dur="1.0s" begin="-0.6s" repeatCount="indefinite"><mpath href="#fB4"/></animateMotion></circle><circle class="dot" r="4" style="fill:var(--b);stroke:var(--panel);stroke-width:1.5"><animateMotion dur="0.8s" begin="-0.8s" repeatCount="indefinite"><mpath href="#fB5"/></animateMotion></circle>
       </svg></div>
       <p class="flow-note"><b>Cost:</b> one notification and one single-key read per token, batched so a round trip covers up to 300 sessions; 6–8 Valkey connections. The XADD and PUBLISH go in one pipeline. Pub/Sub can drop a nudge, but the next read starts from the last delivered id, so no token is lost. <b>Reload:</b> the new connection triggers a read from its own position.</p>
     </figure>
@@ -171,10 +175,12 @@ html { scroll-behavior: smooth }
         <text class="nt" x="574" y="66" text-anchor="middle">App server</text><text class="ns" x="574" y="86" text-anchor="middle">Python or Bun</text>
         <text class="ns" x="574" y="112" text-anchor="middle">1 ordered consumer</text><text class="ns" x="574" y="126" text-anchor="middle">per stream,</text><text class="ns" x="574" y="140" text-anchor="middle">routes by subject</text>
         <rect class="nd" x="684" y="68" width="72" height="60" rx="8"/><text class="nt" x="720" y="94" text-anchor="middle">Browsers</text><text class="ns" x="720" y="112" text-anchor="middle">× N</text>
-        <line class="ln" x1="132" y1="98" x2="194" y2="98" marker-end="url(#arC)"/><text class="lb" x="163" y="82" text-anchor="middle">publish</text><text class="lb" x="163" y="92" text-anchor="middle">tok.&lt;sid&gt;</text>
-        <line class="ln" x1="382" y1="88" x2="498" y2="88" marker-end="url(#arC)"/><text class="lb" x="440" y="80" text-anchor="middle">push</text><text class="lb dim" x="440" y="104" text-anchor="middle">flow control</text>
-        <line class="ln dash" x1="382" y1="132" x2="498" y2="132" marker-end="url(#arC)"/><text class="lb dim" x="440" y="124" text-anchor="middle">own consumer</text><text class="lb dim" x="440" y="148" text-anchor="middle">late join, reload</text>
-        <line class="ln" x1="648" y1="98" x2="682" y2="98" marker-end="url(#arC)"/><text class="lb" x="665" y="90" text-anchor="middle">SSE</text>
+        <path id="fC1" class="ln" d="M132,98 L194,98" marker-end="url(#arC)"/><text class="lb" x="163" y="82" text-anchor="middle">publish</text><text class="lb" x="163" y="92" text-anchor="middle">tok.&lt;sid&gt;</text>
+        <path id="fC2" class="ln" d="M382,88 L498,88" marker-end="url(#arC)"/><text class="lb" x="440" y="80" text-anchor="middle">push</text><text class="lb dim" x="440" y="104" text-anchor="middle">flow control</text>
+        <path id="fC3" class="ln dash" d="M382,132 L498,132" marker-end="url(#arC)"/><text class="lb dim" x="440" y="124" text-anchor="middle">own consumer</text><text class="lb dim" x="440" y="148" text-anchor="middle">late join, reload</text>
+        <path id="fC4" class="ln" d="M648,98 L682,98" marker-end="url(#arC)"/><text class="lb" x="665" y="90" text-anchor="middle">SSE</text>
+      
+        <circle class="dot" r="4" style="fill:var(--c);stroke:var(--panel);stroke-width:1.5"><animateMotion dur="1.0s" repeatCount="indefinite"><mpath href="#fC1"/></animateMotion></circle><circle class="dot" r="4" style="fill:var(--c);stroke:var(--panel);stroke-width:1.5"><animateMotion dur="1.0s" begin="-0.3s" repeatCount="indefinite"><mpath href="#fC2"/></animateMotion></circle><circle class="dot" r="3.5" style="fill:var(--panel);stroke:var(--c);stroke-width:1.5"><animateMotion dur="2.2s" begin="-0.5s" repeatCount="indefinite"><mpath href="#fC3"/></animateMotion></circle><circle class="dot" r="4" style="fill:var(--c);stroke:var(--panel);stroke-width:1.5"><animateMotion dur="0.8s" begin="-0.6s" repeatCount="indefinite"><mpath href="#fC4"/></animateMotion></circle>
       </svg></div>
       <p class="flow-note"><b>Cost:</b> 4 broker connections and no polling, but NATS uses about 3× B's broker CPU, mostly on socket writes and wake-ups. <b>Reload:</b> a connection that arrives after its stream's consumer has started, or with a resume id, gets its own consumer starting after its position (dashed).</p>
     </figure>
@@ -479,6 +485,14 @@ document.getElementById("tbl").innerHTML = `<thead>${head}</thead><tbody>` + sor
 const ps = [...DATA.passes].sort((a, b) => a.d.localeCompare(b.d) || b.rt.localeCompare(a.rt) || a.sweep.localeCompare(b.sweep));
 document.getElementById("tbl-passes").innerHTML = `<thead>${head}</thead><tbody>` + ps.map(tblRow).map(t => `<tr>${t}</tr>`).join("") + "</tbody>";
 
+
+// moving dots in the design diagrams: off for people who ask for reduced motion
+const rm = matchMedia("(prefers-reduced-motion: reduce)");
+const motion = () => document.querySelectorAll(".flow svg").forEach(sv => {
+  if (rm.matches) { sv.pauseAnimations(); sv.querySelectorAll(".dot").forEach(d => d.style.display = "none"); }
+  else { sv.querySelectorAll(".dot").forEach(d => d.style.display = ""); sv.unpauseAnimations(); }
+});
+motion(); rm.addEventListener("change", motion);
 // ---------- render all, re-render on resize / theme change
 const charts = [];
 ["python", "bun"].forEach(rt => { const p = rt === "python" ? "py" : "bun";
