@@ -24,10 +24,11 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://127.0.0.1:6391")
 NATS_URL = os.getenv("NATS_URL", "nats://127.0.0.1:4224")
 NATS_MONITOR = os.getenv("NATS_MONITOR", "http://127.0.0.1:8224")
 # Brokers run natively from bin/ (start.sh installs them): valkey-server 9.0.3, nats-server 2.12.15.
-# NATS_PROCS caps nats-server at 4 cores.
+# NATS_PROCS caps nats-server at 4 cores; Valkey stays single-threaded (VALKEY_IO_THREADS=1).
 BIN = HERE / "bin"
 BROKER_DIR = HERE / "results" / "brokers"
 NATS_PROCS = os.getenv("NATS_PROCS", "4")
+VALKEY_IO_THREADS = os.getenv("VALKEY_IO_THREADS", "1")  # single-threaded; run.py also sets it per run
 
 app = FastAPI()
 state = {"running": False, "stop": False, "sweep_id": None, "counts": [], "designs": [], "runtimes": [],
@@ -51,6 +52,7 @@ class SweepReq(BaseModel):
     b_unbatched: bool = False
     c_stream: str = "grouped"  # grouped | per_key | single
     coalesce: bool = False
+    behavior: str = "normal"  # normal | late | reload | overlap: what every client does (run.py --behavior)
 
 
 async def valkey_ok() -> bool:
@@ -78,7 +80,7 @@ async def ensure_valkey():
         return
     port = REDIS_URL.rsplit(":", 1)[1].split("/")[0]
     start_native("valkey", [str(BIN / "valkey-server"), "--port", port, "--bind", "127.0.0.1", "--maxclients", "10000",
-                            "--save", "", "--appendonly", "no"])
+                            "--save", "", "--appendonly", "no", "--io-threads", VALKEY_IO_THREADS])
     for _ in range(30):
         if await valkey_ok():
             return
@@ -132,6 +134,7 @@ async def run_sweep(sweep_id: str, req: SweepReq):
             args += ["--pubsub-unbatched"] if req.b_unbatched else []
             args += ["--nats-stream", req.c_stream if req.c_stream in ("single", "per_key", "grouped") else "grouped"]
             args += ["--coalesce"] if req.coalesce else []
+            args += ["--behavior", req.behavior if req.behavior in ("normal", "late", "reload", "overlap") else "normal"]
             with open(d / f"{name}.log", "w") as log:
                 proc = await asyncio.create_subprocess_exec(*args, cwd=HERE, stdout=log, stderr=subprocess.STDOUT,
                                                             start_new_session=True)
@@ -201,7 +204,10 @@ def summarize(r: dict) -> dict:
     return {k: r[k] for k in ("loss", "latency_ms", "latency_breakdown_ms", "ttft_extra_ms", "jank", "redis",
                               "server", "confounds", "sample")} | {"sessions": r["args"]["sessions"],
                                                                      "design": r["args"].get("design", "pool"),
-                                                                     "runtime": r["args"].get("runtime", "python")}
+                                                                     "runtime": r["args"].get("runtime", "python"),
+                                                                     "resilience": r.get("resilience"),
+                                                                     "behavior": r.get("behavior", "normal"),
+                                                                     "broker_threads": r.get("broker_threads")}
 
 
 @app.get("/api/sweeps")

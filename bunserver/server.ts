@@ -8,12 +8,16 @@
  * DESIGN=pool    A: NUM_WORKERS connections, each XREAD BLOCK over up to STREAMS_PER_WORKER keys
  * DESIGN=pubsub  B: one SUBSCRIBE connection (channel per session) + single-key XREAD from last id,
  *                   batched into pipelines (NOTIFY_BATCH=1) or one read per notification (0)
- * DESIGN=nats    C: one NATS connection, one JetStream ordered push consumer per session
+ * DESIGN=nats    C: one NATS connection; one JetStream ordered push consumer per 100 sessions (grouped) or per session
+ *
+ * Every design: a token's SSE id is its broker position (Valkey entry id, JetStream stream sequence). A reconnecting
+ * page sends the last id it shows (Last-Event-ID or ?last_id=) and reads from the broker after it; without one it reads
+ * from the start. Every connection keeps its own position and the app stores no tokens, so any instance can serve it.
  *
  * Env vars and defaults match server.py; PORT (default 8077) is the listen port.
  */
 import Redis from "ioredis";
-import { connect, consumerOpts, type JetStreamSubscription, type NatsConnection } from "nats";
+import { connect, consumerOpts, type JetStreamSubscription, type JsMsg, type NatsConnection } from "nats";
 
 const env = (k: string, d: string) => process.env[k] ?? d;
 const REDIS_URL = env("REDIS_URL", "redis://127.0.0.1:6391");
@@ -38,7 +42,7 @@ const DONE = "__done__";
 // wall-clock ns as a decimal string, same clock as Python's time.time_ns() (µs resolution)
 const nowNs = () => String(BigInt(Math.round((performance.timeOrigin + performance.now()) * 1000)) * 1000n);
 
-type Tok = { s: string; p: string; t: string; srv: string };
+type Tok = { s: string; p: string; t: string; srv: string; id: string }; // id: broker position = SSE id
 
 /** Unbounded single-consumer queue: the SSE writer awaits get(), producers push(). */
 class Queue {
@@ -73,8 +77,8 @@ const redisConn = () =>
   new Redis(REDIS_URL, { maxRetriesPerRequest: null, enableOfflineQueue: true, lazyConnect: false });
 
 /** fields of an XREAD entry: [f1, v1, f2, v2, ...] -> Tok */
-function entryTok(fields: string[], srv: string): Tok {
-  const t: Tok = { s: "", p: "", t: "", srv };
+function entryTok(fields: string[], srv: string, id: string): Tok {
+  const t: Tok = { s: "", p: "", t: "", srv, id };
   for (let i = 0; i < fields.length; i += 2) {
     const k = fields[i];
     if (k === "s") t.s = fields[i + 1];
@@ -84,10 +88,42 @@ function entryTok(fields: string[], srv: string): Tok {
   return t;
 }
 
+// ---------------------------------------------------------------- positions: every connection has its own
+/** Valkey entry id "<ms>-<seq>" compared numerically. */
+function cmpId(a: string, b: string): number {
+  const i = a.indexOf("-"), j = b.indexOf("-");
+  const am = +a.slice(0, i), bm = +b.slice(0, j);
+  return am !== bm ? am - bm : +a.slice(i + 1) - +b.slice(j + 1);
+}
+const minId = (ids: string[]) => ids.reduce((m, x) => (cmpId(x, m) < 0 ? x : m));
+
+/** One SSE connection. `cur` is its position in the broker: the last Valkey entry id or JetStream stream sequence it
+ * has been given, starting at the page's Last-Event-ID or at the start of the stream. The app keeps no tokens: a
+ * connection behind the others is caught up from the broker. */
+class Conn {
+  sub: JetStreamSubscription | null = null;
+  own = false; // design C grouped: reads through its own consumer instead of the group's
+  constructor(public q: Queue | null, public cur: string | number) {}
+}
+
 interface Hub {
-  assign(key: string, q: Queue): void;
-  remove(key: string, q: Queue): void;
+  assign(key: string, c: Conn): void;
+  remove(key: string, c: Conn): void;
   stats(): Record<string, number>;
+}
+
+/** Entries read for one key starting after `start`: each connection at or after `start` takes the ones after its own
+ * position. One that joined during the read with an older position is caught up by the next read, which starts at it. */
+function deliverEntries(conns: Conn[], start: string, entries: [string, string[]][], srv: string) {
+  for (const c of conns) {
+    if (cmpId(c.cur as string, start) < 0) continue;
+    for (const [eid, fields] of entries) {
+      if (cmpId(eid, c.cur as string) > 0) {
+        c.q?.push(entryTok(fields, srv, eid));
+        c.cur = eid;
+      }
+    }
+  }
 }
 
 // ---------------------------------------------------------------- Design A: consumer pool
@@ -95,8 +131,9 @@ class Worker {
   redis = redisConn();
   ctlKey: string;
   ctlCursor = "0-0";
-  cursors = new Map<string, string>();
-  queues = new Map<string, Queue[]>();
+  // key -> connections reading it (>1: a reload not yet noticed, a second tab). Valkey takes each key once per XREAD,
+  // so the key is read from its connections' oldest position and each connection takes what is new to it.
+  conns = new Map<string, Conn[]>();
   private wakeIdle: (() => void) | null = null;
   xreads = 0; msgs = 0; timeouts = 0; maxBatch = 0; wakeups = 0;
 
@@ -104,26 +141,26 @@ class Worker {
     this.ctlKey = `ctl:${idx}`;
   }
 
-  add(key: string, q: Queue) {
-    if (!this.cursors.has(key)) this.cursors.set(key, "0-0"); // read from the start: no loss
-    const qs = this.queues.get(key);
-    qs ? qs.push(q) : this.queues.set(key, [q]);
+  add(key: string, c: Conn) {
+    const cs = this.conns.get(key);
+    cs ? cs.push(c) : this.conns.set(key, [c]);
     if (this.wakeIdle) { const w = this.wakeIdle; this.wakeIdle = null; w(); }
     if (WAKEUP && this.ctl) this.ctl.xadd(this.ctlKey, "MAXLEN", "~", 100, "*", "k", key).catch(() => {});
   }
 
-  remove(key: string, q: Queue) {
-    const qs = this.queues.get(key) ?? [];
-    const i = qs.indexOf(q);
-    if (i >= 0) qs.splice(i, 1);
-    if (!qs.length) { this.cursors.delete(key); this.queues.delete(key); }
+  remove(key: string, c: Conn) {
+    const cs = this.conns.get(key) ?? [];
+    const i = cs.indexOf(c);
+    if (i >= 0) cs.splice(i, 1);
+    if (!cs.length) this.conns.delete(key);
   }
 
   async run() {
     for (;;) {
-      if (!this.cursors.size) { await new Promise<void>((r) => (this.wakeIdle = r)); continue; }
-      const keys = [...this.cursors.keys()];
-      const ids = keys.map((k) => this.cursors.get(k)!);
+      if (!this.conns.size) { await new Promise<void>((r) => (this.wakeIdle = r)); continue; }
+      const keys = [...this.conns.keys()];
+      const starts = new Map(keys.map((k) => [k, minId(this.conns.get(k)!.map((c) => c.cur as string))]));
+      const ids = keys.map((k) => starts.get(k)!);
       if (WAKEUP) { keys.push(this.ctlKey); ids.push(this.ctlCursor); }
       let resp: [string, [string, string[]][]][] | null;
       try {
@@ -139,13 +176,8 @@ class Worker {
       let batch = 0;
       for (const [key, entries] of resp) {
         if (key === this.ctlKey) { this.ctlCursor = entries[entries.length - 1][0]; this.wakeups++; continue; }
-        if (this.cursors.has(key)) this.cursors.set(key, entries[entries.length - 1][0]);
-        const qs = this.queues.get(key);
-        if (!qs?.length) continue;
-        for (const [, fields] of entries) {
-          const t = entryTok(fields, srv);
-          for (const q of qs) q.push(t);
-        }
+        const cs = this.conns.get(key);
+        if (cs) deliverEntries(cs, starts.get(key)!, entries, srv);
         batch += entries.length;
       }
       this.msgs += batch;
@@ -158,28 +190,28 @@ class Pool implements Hub {
   ctl = WAKEUP ? redisConn() : null;
   workers = Array.from({ length: NUM_WORKERS }, (_, i) => new Worker(i, this.ctl));
   overflow = 0;
-  owner = new Map<Queue, Worker>();
+  owner = new Map<Conn, Worker>();
 
   start() { for (const w of this.workers) w.run(); }
 
-  assign(key: string, q: Queue) {
+  assign(key: string, c: Conn) {
     let w = this.workers[0];
-    for (const x of this.workers) if (x.cursors.size < w.cursors.size) w = x;
-    if (w.cursors.size >= STREAMS_PER_WORKER) this.overflow++;
-    w.add(key, q);
-    this.owner.set(q, w);
+    for (const x of this.workers) if (x.conns.size < w.conns.size) w = x;
+    if (w.conns.size >= STREAMS_PER_WORKER) this.overflow++;
+    w.add(key, c);
+    this.owner.set(c, w);
   }
 
-  remove(key: string, q: Queue) {
-    this.owner.get(q)?.remove(key, q);
-    this.owner.delete(q);
+  remove(key: string, c: Conn) {
+    this.owner.get(c)?.remove(key, c);
+    this.owner.delete(c);
   }
 
   stats() {
     const ws = this.workers;
     const out = {
       overflow: this.overflow,
-      streams_per_worker_max: Math.max(...ws.map((w) => w.cursors.size)),
+      streams_per_worker_max: Math.max(...ws.map((w) => w.conns.size)),
       xreads: ws.reduce((a, w) => a + w.xreads, 0),
       msgs: ws.reduce((a, w) => a + w.msgs, 0),
       timeouts: ws.reduce((a, w) => a + w.timeouts, 0),
@@ -193,12 +225,13 @@ class Pool implements Hub {
 
 // ---------------------------------------------------------------- Design B: notify + single-key XREAD
 class Session {
-  queues: Queue[] = [];
-  lastId = "0-0";     // last delivered entry id; the next read resumes after it
-  fetching = false;   // single-flight: at most one read in flight
-  dirty = false;      // notified while a read was in flight
-  ready = false;      // SUBSCRIBE confirmed
+  conns: Conn[] = [];  // each with its own position; >1 for a reload not yet noticed, a second tab
+  fetching = false;    // single-flight: at most one read in flight
+  dirty = false;       // notified while a read was in flight
+  ready = false;       // SUBSCRIBE confirmed
   constructor(public key: string, public channel: string) {}
+  start() { return this.conns.length ? minId(this.conns.map((c) => c.cur as string)) : "0-0"; }
+  behind(start: string) { return this.conns.some((c) => cmpId(c.cur as string, start) < 0); }
 }
 
 class NotifyHub implements Hub {
@@ -222,7 +255,7 @@ class NotifyHub implements Hub {
     });
   }
 
-  assign(key: string, q: Queue) {
+  assign(key: string, c: Conn) {
     let s = this.registry.get(key);
     if (!s) {
       const ch = NOTIFY_PREFIX + key.slice(KEY_PREFIX.length);
@@ -234,16 +267,16 @@ class NotifyHub implements Hub {
       this.sub.subscribe(ch).then(() => { sess.ready = true; if (this.registry.get(key) === sess) this.kick(sess); })
         .catch((e) => console.log(`[hub] subscribe error ${ch}: ${e}`));
     }
-    s.queues.push(q);
-    if (s.ready) this.kick(s);
+    s.conns.push(c);
+    if (s.ready) this.kick(s); // joined a live session: read from its position now
   }
 
-  remove(key: string, q: Queue) {
+  remove(key: string, c: Conn) {
     const s = this.registry.get(key);
     if (!s) return;
-    const i = s.queues.indexOf(q);
-    if (i >= 0) s.queues.splice(i, 1);
-    if (!s.queues.length) {
+    const i = s.conns.indexOf(c);
+    if (i >= 0) s.conns.splice(i, 1);
+    if (!s.conns.length) {
       this.registry.delete(key);
       this.byChannel.delete(s.channel);
       this.pending.delete(key);
@@ -288,8 +321,9 @@ class NotifyHub implements Hub {
 
   async runBatch(batch: Session[], r: Redis) {
     try {
+      const starts = batch.map((s) => s.start());
       const pipe = r.pipeline();
-      for (const s of batch) pipe.xread("COUNT", 500, "STREAMS", s.key, s.lastId);
+      batch.forEach((s, i) => pipe.xread("COUNT", 500, "STREAMS", s.key, starts[i]));
       const results = (await pipe.exec())!;
       const srv = nowNs();
       this.c.xreads += batch.length;
@@ -300,15 +334,12 @@ class NotifyHub implements Hub {
         if (err) throw err;
         let n = 0;
         for (const [, entries] of (resp ?? []) as [string, [string, string[]][]][]) {
-          for (const [, fields] of entries) {
-            const t = entryTok(fields, srv);
-            for (const q of s.queues) q.push(t);
-          }
-          s.lastId = entries[entries.length - 1][0];
+          deliverEntries(s.conns, starts[i], entries, srv);
           n += entries.length;
         }
         this.c.msgs += n;
-        if (n >= 500 && this.registry.has(s.key)) this.pending.set(s.key, s);
+        // more behind the COUNT limit, or a connection joined behind this read
+        if ((n >= 500 || s.behind(starts[i])) && this.registry.has(s.key)) this.pending.set(s.key, s);
       });
     } catch (e) {
       console.log(`[hub] batch error: ${e}`);
@@ -324,22 +355,19 @@ class NotifyHub implements Hub {
     try {
       for (;;) {
         s.dirty = false;
+        const start = s.start();
         const r = this.readers[this.rr++ % this.readers.length];
-        const resp = (await r.xread("COUNT", 500, "STREAMS", s.key, s.lastId)) as any;
+        const resp = (await r.xread("COUNT", 500, "STREAMS", s.key, start)) as any;
         this.c.xreads++;
         const srv = nowNs();
         let n = 0;
         for (const [, entries] of (resp ?? []) as [string, [string, string[]][]][]) {
-          for (const [, fields] of entries) {
-            const t = entryTok(fields, srv);
-            for (const q of s.queues) q.push(t);
-          }
-          s.lastId = entries[entries.length - 1][0];
+          deliverEntries(s.conns, start, entries, srv);
           n += entries.length;
         }
         this.c.msgs += n;
         if (n > this.c.max_batch) this.c.max_batch = n;
-        if (!s.dirty && n < 500) return;
+        if (!s.dirty && n < 500 && !s.behind(start)) return;
       }
     } catch (e) {
       console.log(`[hub] xread error ${s.key}: ${e}`);
@@ -356,104 +384,102 @@ class NotifyHub implements Hub {
 }
 
 // ---------------------------------------------------------------- Design C: NATS JetStream
+const dec = new TextDecoder();
+function natsTok(m: JsMsg): Tok {
+  const d = dec.decode(m.data);
+  const a = d.indexOf("|"), b = d.indexOf("|", a + 1);
+  return { s: d.slice(0, a), p: d.slice(a + 1, b), t: d.slice(b + 1), srv: nowNs(), id: String(m.info.streamSequence) };
+}
+
+/** Hand a JetStream message to a connection if it is past the connection's position. */
+function pushNats(c: Conn, m: JsMsg): boolean {
+  const seq = m.info.streamSequence;
+  if (!c.q || seq <= (c.cur as number)) return false;
+  c.cur = seq;
+  c.q.push(natsTok(m));
+  return true;
+}
+
+/** An ordered push consumer for one connection: `subject` on `stream`, starting right after the connection's
+ * position (its Last-Event-ID), or at the start of the stream. */
+async function connSub(nc: NatsConnection, stream: string, subject: string, c: Conn, onMsg: (m: JsMsg) => void) {
+  const opts = consumerOpts();
+  opts.orderedConsumer();                 // ack none, flow control, 5 s heartbeat, memory, R1
+  if (c.cur) opts.startSequence((c.cur as number) + 1);
+  else opts.deliverAll();
+  opts.bindStream(stream);
+  opts.callback((err, m) => { if (!err && m) onMsg(m); });
+  return nc.jetstream().subscribe(subject, opts);
+}
+
+/** NATS_STREAM=per_key (stream TOK_<sid>) or single (one stream TOK for tok.>): every SSE connection gets its own
+ * ordered consumer on its session's subject, starting after its position. The app stores no tokens. */
 class NatsHub implements Hub {
   nc!: NatsConnection;
-  registry = new Map<string, { queues: Queue[]; sub: JetStreamSubscription | null }>();
+  live = 0;
   c = { xreads: 0, msgs: 0, max_batch: 0 };
-  dec = new TextDecoder();
 
   async start() {
     this.nc = await connect({ servers: NATS_URL, maxReconnectAttempts: -1 });
   }
 
-  assign(key: string, q: Queue) {
+  assign(key: string, c: Conn) {
     const sid = key.slice(KEY_PREFIX.length);
-    let ent = this.registry.get(sid);
-    if (!ent) {
-      ent = { queues: [], sub: null };
-      this.registry.set(sid, ent);
-      this.subscribe(sid, ent);
-    }
-    ent.queues.push(q);
+    this.live++;
+    connSub(this.nc, NATS_STREAM === "single" ? "TOK" : `TOK_${sid}`, `tok.${sid}`, c, (m) => { if (pushNats(c, m)) this.c.msgs++; })
+      .then((sub) => { c.sub = sub; this.c.xreads++; if (!c.q) sub.unsubscribe(); })
+      .catch((e) => console.log(`[nats] subscribe error ${sid}: ${e}`));
   }
 
-  async subscribe(sid: string, ent: { queues: Queue[]; sub: JetStreamSubscription | null }) {
-    const opts = consumerOpts();
-    opts.orderedConsumer();                 // ack none, flow control, 5 s heartbeat, memory, R1
-    opts.deliverAll();
-    opts.bindStream(NATS_STREAM === "single" ? "TOK" : `TOK_${sid}`); // skip the stream lookup, like stream= in nats-py
-    opts.callback((err, m) => {
-      if (err || !m) return;
-      const d = this.dec.decode(m.data);
-      const a = d.indexOf("|"), b = d.indexOf("|", a + 1);
-      const t: Tok = { s: d.slice(0, a), p: d.slice(a + 1, b), t: d.slice(b + 1), srv: nowNs() };
-      for (const q of ent.queues) q.push(t);
-      this.c.msgs++;
-    });
-    try {
-      ent.sub = await this.nc.jetstream().subscribe(`tok.${sid}`, opts);
-      this.c.xreads++; // consumer creations
-      if (!ent.queues.length) ent.sub.unsubscribe();
-    } catch (e) {
-      console.log(`[nats] subscribe error ${sid}: ${e}`);
-    }
-  }
-
-  remove(key: string, q: Queue) {
-    const sid = key.slice(KEY_PREFIX.length);
-    const ent = this.registry.get(sid);
-    if (!ent) return;
-    const i = ent.queues.indexOf(q);
-    if (i >= 0) ent.queues.splice(i, 1);
-    if (!ent.queues.length) {
-      this.registry.delete(sid);
-      ent.sub?.unsubscribe();
-    }
+  remove(_key: string, c: Conn) {
+    this.live--;
+    c.q = null;
+    c.sub?.unsubscribe();
   }
 
   stats() {
-    const out = { ...this.c, timeouts: 0, wakeups: 0, overflow: 0, streams_per_worker_max: this.registry.size };
+    const out = { ...this.c, timeouts: 0, wakeups: 0, overflow: 0, streams_per_worker_max: this.live };
     for (const k in this.c) (this.c as any)[k] = 0;
     return out;
   }
 }
 
 // ---------------------------------------------------------------- Design C, grouped: one stream + one consumer per 100 sessions
-// Stream TOK_G<g> captures tok.<g*100> ... tok.<g*100+99>. The app holds ONE ordered consumer per group (created when
-// the group's first client arrives, deliver ALL) and routes each message to its session by subject. Each session keeps
-// its delivered tokens so a client that joins after its group's consumer already passed its tokens still gets them.
-type GSess = { queues: Queue[]; hist: Tok[] };
-type Group = { sessions: Map<string, GSess>; sub: JetStreamSubscription | null; live: number };
+// Stream TOK_G<g> captures tok.<g*100> ... tok.<g*100+99>. ONE ordered consumer per group (created with the group's
+// first connection, deliver ALL) feeds every connection that was there before the group delivered anything, routed by
+// subject. A connection that arrives later (late joiner, reload with Last-Event-ID) would have missed its session's
+// earlier messages, so it gets its own ordered consumer filtered to tok.<sid>, starting after its position.
+type Group = { conns: Map<string, Conn[]>; sub: JetStreamSubscription | null; delivered: number };
 
 class NatsGroupHub implements Hub {
   nc!: NatsConnection;
   groups = new Map<number, Group>();
+  own = 0;
   c = { xreads: 0, msgs: 0, max_batch: 0 };
-  dec = new TextDecoder();
 
   async start() {
     this.nc = await connect({ servers: NATS_URL, maxReconnectAttempts: -1 });
   }
 
-  sess(grp: Group, sid: string): GSess {
-    let s = grp.sessions.get(sid);
-    if (!s) grp.sessions.set(sid, (s = { queues: [], hist: [] }));
-    return s;
-  }
-
-  assign(key: string, q: Queue) {
+  assign(key: string, c: Conn) {
     const sid = key.slice(KEY_PREFIX.length);
     const g = Math.floor(+sid / NATS_GROUP);
     let grp = this.groups.get(g);
     if (!grp) {
-      grp = { sessions: new Map(), sub: null, live: 0 };
+      grp = { conns: new Map(), sub: null, delivered: 0 };
       this.groups.set(g, grp);
       this.subscribe(g, grp);
     }
-    const s = this.sess(grp, sid);
-    for (const t of s.hist) q.push(t); // catch up on what the group consumer already delivered
-    s.queues.push(q);
-    grp.live++;
+    if (grp.delivered || c.cur) { // the group consumer is past the start: catch up on its own consumer
+      this.own++;
+      c.own = true;
+      connSub(this.nc, `TOK_G${g}`, `tok.${sid}`, c, (m) => pushNats(c, m))
+        .then((sub) => { c.sub = sub; this.c.xreads++; if (!c.q) sub.unsubscribe(); })
+        .catch((e) => console.log(`[nats] subscribe error ${sid}: ${e}`));
+    } else {
+      const cs = grp.conns.get(sid);
+      cs ? cs.push(c) : grp.conns.set(sid, [c]);
+    }
   }
 
   async subscribe(g: number, grp: Group) {
@@ -463,33 +489,32 @@ class NatsGroupHub implements Hub {
     opts.bindStream(`TOK_G${g}`);
     opts.callback((err, m) => {
       if (err || !m) return;
-      const s = this.sess(grp, m.subject.slice(4)); // "tok.<sid>"
-      const d = this.dec.decode(m.data);
-      const a = d.indexOf("|"), b = d.indexOf("|", a + 1);
-      const t: Tok = { s: d.slice(0, a), p: d.slice(a + 1, b), t: d.slice(b + 1), srv: nowNs() };
-      s.hist.push(t);
-      for (const q of s.queues) q.push(t);
+      grp.delivered = m.info.streamSequence;
+      for (const c of grp.conns.get(m.subject.slice(4)) ?? []) pushNats(c, m); // "tok.<sid>"
       this.c.msgs++;
     });
     try {
       grp.sub = await this.nc.jetstream().subscribe("tok.>", opts); // all of the stream's subjects
       this.c.xreads++; // consumer creations
-      if (!grp.live) grp.sub.unsubscribe();
+      if (this.groups.get(g) !== grp) grp.sub.unsubscribe(); // its last connection left while we subscribed
     } catch (e) {
       console.log(`[nats] subscribe error group ${g}: ${e}`);
     }
   }
 
-  remove(key: string, q: Queue) {
+  remove(key: string, c: Conn) {
+    c.q = null;
+    if (c.own) { this.own--; c.sub?.unsubscribe(); return; } // still subscribing: unsubscribed once it resolves
     const sid = key.slice(KEY_PREFIX.length);
     const g = Math.floor(+sid / NATS_GROUP);
     const grp = this.groups.get(g);
-    const s = grp?.sessions.get(sid);
-    if (!grp || !s) return;
-    const i = s.queues.indexOf(q);
+    const cs = grp?.conns.get(sid);
+    if (!grp || !cs) return;
+    const i = cs.indexOf(c);
     if (i < 0) return;
-    s.queues.splice(i, 1);
-    if (--grp.live === 0) { // last client of the group: drop the consumer; a new one replays from the start
+    cs.splice(i, 1);
+    if (!cs.length) grp.conns.delete(sid);
+    if (!grp.conns.size) { // last shared connection of the group: drop the consumer; the next one starts over
       this.groups.delete(g);
       grp.sub?.unsubscribe();
     }
@@ -521,21 +546,30 @@ let lagMax = 0;
   }, 10);
 })();
 
-const enc = new TextEncoder();
+// the SSE id is the token's broker position, so a reconnecting page resumes from the broker after it
 const fmt = (t: Tok) =>
-  t.t === DONE ? `event: done\ndata: ${t.s}\n\n` : `data: ${t.s}|${t.p}|${t.srv}|${t.t}\n\n`;
+  t.t === DONE ? `event: done\ndata: ${t.s}\n\n` : `id: ${t.id}\ndata: ${t.s}|${t.p}|${t.srv}|${t.t}\n\n`;
 
-function stream(sid: string, req: Request): Response {
+/** The page's position in the broker: Last-Event-ID (EventSource's own reconnects) or ?last_id= (a reloaded page).
+ * A page without one (a late joiner) starts at the beginning. */
+function resumeFrom(req: Request, url: URL): string | number {
+  const v = req.headers.get("last-event-id") ?? url.searchParams.get("last_id") ?? "";
+  if (DESIGN === "nats") return /^\d+$/.test(v) ? +v : 0; // JetStream stream sequence; 0 = from the start
+  return /^\d+-\d+$/.test(v) ? v : "0-0";                  // Valkey entry id; 0-0 = from the start
+}
+
+function stream(sid: string, req: Request, url: URL): Response {
   const key = KEY_PREFIX + sid;
   const q = new Queue();
-  hub.assign(key, q);
+  const conn = new Conn(q, resumeFrom(req, url));
+  hub.assign(key, conn);
   sessions.active++;
   sessions.opened++;
   let closed = false;
   const close = () => {
     if (closed) return;
     closed = true;
-    hub.remove(key, q);
+    hub.remove(key, conn);
     sessions.active--;
     sessions.closed++;
   };
@@ -599,8 +633,9 @@ Bun.serve({
   hostname: "127.0.0.1",
   idleTimeout: 0, // SSE: a session may wait longer than the 10 s default before its first token
   fetch(req) {
-    const path = new URL(req.url).pathname;
-    if (path.startsWith("/stream/")) return stream(path.slice(8), req);
+    const url = new URL(req.url);
+    const path = url.pathname;
+    if (path.startsWith("/stream/")) return stream(path.slice(8), req, url);
     if (path === "/stats") return stats();
     return new Response("not found", { status: 404 });
   },

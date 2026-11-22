@@ -33,9 +33,19 @@ def _kill_children():  # never leave an orphaned server / client / publisher beh
             p.kill()
 
 
-def get_stats(url):
-    with urllib.request.urlopen(f"{url}/stats", timeout=5) as r:
+def get_stats(url, timeout=5):
+    with urllib.request.urlopen(f"{url}/stats", timeout=timeout) as r:
         return json.load(r)
+
+
+def try_stats(url):
+    """An overloaded app server (Python at 5,000 clients) can take longer than the poll interval to answer /stats:
+    skip that sample instead of aborting the run."""
+    try:
+        return get_stats(url, timeout=10)
+    except Exception as e:
+        print(f"!! /stats did not answer: {e!r}")
+        return None
 
 
 def pct(a, ps=(50, 75, 90, 95, 99, 99.9)):
@@ -48,9 +58,13 @@ def pct(a, ps=(50, 75, 90, 95, 99, 99.9)):
 
 
 class ValkeySampler:
-    def __init__(self, url):
+    def __init__(self, url, io_threads):
         self.r = redis.Redis.from_url(url)
         self.r.flushall()
+        # Valkey runs commands on its main thread; io-threads (main thread included) take socket reads/writes off it.
+        # Default 1 (single-threaded). Settable at runtime, so this works on a running server.
+        self.r.config_set("io-threads", io_threads)
+        self.io_threads = int(self.r.config_get("io-threads")["io-threads"])
         self.base = int(self.r.info("clients")["connected_clients"])  # this sampler
         self.prev, self.prev_t = None, None
 
@@ -83,6 +97,23 @@ def sample_of(part):
     return [[round((p - t0) / 1e6, 1), round((r - t0) / 1e6, 1)] for p, r in s.tolist()]
 
 
+def resilience(parts):
+    """Per client behaviour: how many sessions' checked connection showed the whole answer (0..n-1 once, in order, done)."""
+    from loadclient import BEHAVIORS
+    cat = lambda k: np.concatenate([p[k] for p in parts])
+    beh, miss, dup, ooo, done = cat("v_beh"), cat("v_missing"), cat("v_dups"), cat("v_ooo"), cat("v_done")
+    out = {}
+    for b, name in enumerate(BEHAVIORS):
+        m = beh == b
+        if not m.any():
+            continue
+        ok = (miss[m] == 0) & (dup[m] == 0) & (ooo[m] == 0) & (done[m] == 1)
+        out[name] = {"sessions": int(m.sum()), "complete": int(ok.sum()), "missing_tokens": int(miss[m].sum()),
+                     "sessions_missing": int((miss[m] > 0).sum()), "duplicate_tokens": int(dup[m].sum()),
+                     "out_of_order": int(ooo[m].sum()), "no_done": int((done[m] == 0).sum())}
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
@@ -107,11 +138,17 @@ def main():
     ap.add_argument("--nats-monitor", default="http://127.0.0.1:8224")
     ap.add_argument("--pubsub-unbatched", action="store_true",
                     help="design B: one XREAD round trip per notification instead of batched pipelines")
+    ap.add_argument("--behavior", default="normal", choices=["normal", "late", "reload", "overlap"],
+                    help="what every client does: normal; late = joins after the answer started, no id (needs it all); "
+                         "reload = reads part, reconnects with Last-Event-ID; overlap = same, but the new connection "
+                         "opens before the old one closes. Every session's page is checked: each token once, in order")
     ap.add_argument("--wakeup", action="store_true")
     ap.add_argument("--coalesce", action="store_true")
     ap.add_argument("--clients-procs", type=int, default=6)
     ap.add_argument("--pub-procs", type=int, default=3)
     ap.add_argument("--redis-url", default="redis://127.0.0.1:6391")  # native valkey-server (bin/)
+    ap.add_argument("--valkey-io-threads", type=int, default=1,
+                    help="Valkey io-threads incl. the main thread; default 1 = single-threaded")
     ap.add_argument("--port", type=int, default=8077)
     a = ap.parse_args()
 
@@ -132,7 +169,7 @@ def main():
         broker = NatsSampler(a.nats_monitor)
     else:
         setup_s = 0.0
-        broker = ValkeySampler(a.redis_url)
+        broker = ValkeySampler(a.redis_url, a.valkey_io_threads)
 
     env = dict(os.environ, REDIS_URL=a.redis_url, NUM_WORKERS=str(a.workers),
                STREAMS_PER_WORKER=str(a.per_worker), WAKEUP="1" if a.wakeup else "0",
@@ -162,7 +199,7 @@ def main():
                     pause_min=a.pause[1], pause_max=a.pause[2])
     cfg = {"scenario": scenario, "redis_url": a.redis_url, "server_url": server_url, "design": a.design,
            "nats_url": a.nats_url,
-           "notify": a.design == "pubsub"}
+           "notify": a.design == "pubsub", "behavior": a.behavior}
     (out / "client_cfg.json").write_text(json.dumps(cfg))
 
     def slices(n):
@@ -177,12 +214,13 @@ def main():
 
     if a.mode == "steady":  # wait until every SSE connection is registered, then start generating
         t0 = time.time()
-        while get_stats(server_url)["sessions"]["active"] < a.sessions:
+        on_time = 0 if a.behavior == "late" else a.sessions  # late joiners connect after the answers start
+        while (st := try_stats(server_url)) is None or st["sessions"]["active"] < on_time:
             if time.time() - t0 > 120:
-                print("!! not all clients connected", get_stats(server_url)["sessions"])
+                print("!! not all clients connected", st and st["sessions"])
                 break
             time.sleep(0.5)
-        print(f"all {a.sessions} SSE clients connected in {time.time() - t0:.1f}s")
+        print(f"all {on_time} on-time SSE clients connected in {time.time() - t0:.1f}s")
         scenario["start_at"] = time.time() + 2
     (out / "pub_cfg.json").write_text(json.dumps(cfg | {"scenario": scenario}))
     status("streaming", sessions=a.sessions, watch_sid=0, server_url=server_url, start_at=scenario["start_at"])
@@ -199,7 +237,9 @@ def main():
         time.sleep(1)
         now = time.time()
         conns, cpu_pct = broker.sample()
-        s = get_stats(server_url)
+        s = try_stats(server_url)
+        if s is None:
+            continue
         timeline.append({
             "t": round(now - start_at, 1),
             "redis_clients": conns,     # broker connections (Valkey or NATS), excluding this sampler
@@ -240,6 +280,8 @@ def main():
                  "missing": int(cat("missing").sum()), "duplicates": int(sum(int(p["dups"][0]) for p in parts)),
                  "sessions_with_errors": int(sum(int(p["nerrors"][0]) for p in parts)),
                  "sample_errors": [e for p in parts for e in p["errors"].tolist() if e][:5]},
+        "behavior": a.behavior,
+        "resilience": resilience(parts),
         "latency_ms": pct(lat),
         "latency_breakdown_ms": {"pub_to_worker": pct(cat("srv_lat")), "worker_to_client": pct(cat("deliver"))},
         "ttft_extra_ms": pct(cat("ttft_extra")),
@@ -252,6 +294,7 @@ def main():
             "pct_tokens_bursted_lt_2ms": round(100 * float((client_gap < 2).mean()), 3),
         },
         "broker": "nats" if a.design == "nats" else "valkey",
+        "broker_threads": None if a.design == "nats" else broker.io_threads,
         "runtime": a.runtime,
         "setup_s": round(setup_s, 2),
         "redis": {"max_connections": max(x["redis_clients"] for x in timeline),

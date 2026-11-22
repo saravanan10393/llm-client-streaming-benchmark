@@ -203,7 +203,7 @@ select { font: 14px "IBM Plex Sans", sans-serif; padding: 6px 8px; border-radius
         </div>
       </div>
       <div class="field"><span class="lbl">Options</span>
-        <div class="checks"><label class="check"><input type="checkbox" id="wakeup">A: wake-up stream fix</label><label class="check"><input type="checkbox" id="bUnbatched">B: unbatched (1 read per notification)</label><label class="check">C layout <select id="cStream"><option value="grouped">one stream + consumer per 100 keys</option><option value="per_key">one stream per key</option><option value="single">one shared stream</option></select></label></div>
+        <div class="checks"><label class="check"><input type="checkbox" id="wakeup">A: wake-up stream fix</label><label class="check"><input type="checkbox" id="bUnbatched">B: unbatched (1 read per notification)</label><label class="check">C layout <select id="cStream"><option value="grouped">one stream + consumer per 100 keys</option><option value="per_key">one stream per key</option><option value="single">one shared stream</option></select></label><label class="check" title="What every client does in this sweep. Every session's page is checked: each token once, in order, then done.">Clients <select id="behavior"><option value="normal">normal: connect, read to the end</option><option value="late">late join: connect mid-answer, no id</option><option value="reload">reload: reconnect with last id</option><option value="overlap">reload, old connection still open</option></select></label></div>
       </div>
       <button class="primary" id="startBtn">Start sweep</button>
       <button class="ghost" id="stopBtn" disabled>Stop</button>
@@ -457,7 +457,7 @@ $('startBtn').onclick = async () => {
   const designs = [['pool', 'dPool'], ['pubsub', 'dPubsub'], ['nats', 'dNats']].filter(([, id]) => $(id).checked).map(([d]) => d);
   const runtimes = [['python', 'rtPython'], ['bun', 'rtBun']].filter(([, id]) => $(id).checked).map(([r]) => r);
   const r = await fetch('/api/sweep', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ counts, designs, runtimes, rate: +$('rate').value, tokens: +$('tokens').value, wakeup: $('wakeup').checked, b_unbatched: $('bUnbatched').checked, c_stream: $('cStream').value }) });
+    body: JSON.stringify({ counts, designs, runtimes, rate: +$('rate').value, tokens: +$('tokens').value, wakeup: $('wakeup').checked, b_unbatched: $('bUnbatched').checked, c_stream: $('cStream').value, behavior: $('behavior').value }) });
   if (!r.ok) { $('err').textContent = (await r.json()).detail; return; }
   poll();
 };
@@ -568,7 +568,7 @@ sel.onchange = () => renderResults(true);
 async function loadSweeps() {
   sweeps = await (await fetch('/api/sweeps')).json();
   const cur = sel.value;
-  sel.innerHTML = sweeps.map(s => `<option value="${s.id}">${s.id} · ${s.rate} tok/s · ${(s.designs || ['pool']).map(d => D[d].k).join('+')} · ${(s.runtimes || ['python']).map(r => RT[r].name).join(' vs ')}${s.wakeup ? ' · A wake-up' : ''}${(s.designs || []).includes('pubsub') ? (s.b_unbatched ? ' · B unbatched' : ' · B batched') : ''}${(s.designs || []).includes('nats') ? ({single: ' · C shared stream', grouped: ' · C stream per 100 keys'}[s.c_stream] || ' · C stream per key') : ''}</option>`).join('');
+  sel.innerHTML = sweeps.map(s => `<option value="${s.id}">${s.id} · ${s.rate} tok/s · ${(s.designs || ['pool']).map(d => D[d].k).join('+')} · ${(s.runtimes || ['python']).map(r => RT[r].name).join(' vs ')}${s.wakeup ? ' · A wake-up' : ''}${(s.designs || []).includes('pubsub') ? (s.b_unbatched ? ' · B unbatched' : ' · B batched') : ''}${(s.designs || []).includes('nats') ? ({single: ' · C shared stream', grouped: ' · C stream per 100 keys'}[s.c_stream] || ' · C stream per key') : ''}${{late: ' · clients join late', reload: ' · clients reload (Last-Event-ID)', overlap: ' · clients reload, old connection still open'}[s.behavior] || ''}</option>`).join('');
   if (cur && sweeps.some(s => s.id === cur)) sel.value = cur;
   renderResults(false);
 }
@@ -582,7 +582,7 @@ function renderResults(force) {
   const sig = s.id + ':' + s.runs.length + ':' + JSON.stringify(view);
   if (!force && sig === shownSig) return;
   shownSig = sig;
-  $('sweepMeta').textContent = `${s.rate} tokens/s per stream · ${s.tokens} tokens per answer${s.wakeup ? ' · A with wake-up fix' : ''}${(s.designs || []).includes('pubsub') ? (s.b_unbatched ? ' · B unbatched: one XREAD round trip per notification' : ' · B batched: pending sessions read in pipelined batches') : ''}${(s.designs || []).includes('nats') ? ({single: ' · C: one shared stream TOK for tok.>', grouped: ' · C: one stream TOK_G<g> and one consumer per 100 sessions'}[s.c_stream] || ' · C: one stream per session') : ''}`;
+  $('sweepMeta').textContent = `${s.rate} tokens/s per stream · ${s.tokens} tokens per answer${s.wakeup ? ' · A with wake-up fix' : ''}${(s.designs || []).includes('pubsub') ? (s.b_unbatched ? ' · B unbatched: one XREAD round trip per notification' : ' · B batched: pending sessions read in pipelined batches') : ''}${(s.designs || []).includes('nats') ? ({single: ' · C: one shared stream TOK for tok.>', grouped: ' · C: one stream TOK_G<g> and one consumer per 100 sessions'}[s.c_stream] || ' · C: one stream per session') : ''}${{late: ' · clients join late', reload: ' · clients reload (Last-Event-ID)', overlap: ' · clients reload, old connection still open'}[s.behavior] || ''}`;
   const R = s.runs, counts = [...new Set(R.map(r => r.sessions))].sort((a, b) => a - b);
   // a "variant" is one design on one runtime: same hue per design, Python = solid/circle, Bun = dashed/diamond
   const designs = DESIGNS.flatMap(d => RUNTIMES.map(rt => ({ d, rt }))).filter(v => R.some(r => r.design === v.d && rtOf(r) === v.rt));
@@ -706,11 +706,19 @@ function renderStrips(counts, designs, get) {
   $('strips').innerHTML = svg + `<div class="legend-inline" style="margin-top:6px"><span><i style="background:var(--ink-3)"></i>published</span>${designs.filter(v => v.rt === designs.find(x => x.d === v.d).rt).map(v => `<span><i style="background:var(${D[v.d].c})"></i>${D[v.d].name}</span>`).join('')}${multiRt ? '<span>rows labelled py / bun by runtime</span>' : ''}<span><i style="background:var(--warn)"></i>&gt; 150 ms late</span><span><i style="background:var(--crit)"></i>&gt; 1 s late</span></div>`;
 }
 
+function resCell(r) {
+  const R = r.resilience;
+  if (!R) return '<td class="num" title="older run: per-session check not recorded">–</td>';
+  const vs = Object.values(R), ok = vs.reduce((a, v) => a + v.complete, 0), n = vs.reduce((a, v) => a + v.sessions, 0);
+  const tip = Object.entries(R).map(([k, v]) => `${k}: ${v.complete}/${v.sessions} complete, ${v.missing_tokens} missing, ${v.duplicate_tokens} dup, ${v.out_of_order} out of order`).join('\n');
+  return `<td class="${ok < n ? 'num bad' : 'num'}" title="${tip}">${ok.toLocaleString()}/${n.toLocaleString()}</td>`;
+}
+
 function renderTable(counts, designs, get) {
   const multiRt = isMultiRt(designs);
   const cls = (v, w, b) => v >= b ? 'num bad' : v >= w ? 'num warnc' : 'num';
-  let h = `<thead><tr><th rowspan="2">clients</th><th rowspan="2">design</th><th class="grp" colspan="6">delivery latency</th><th class="grp" colspan="3">extra gap between words</th><th class="grp" colspan="2">jank</th><th class="grp" colspan="3">resources</th><th class="grp" colspan="1" title="how far the simulated LLM fell behind its own schedule: backpressure from the broker">producer</th><th class="grp" colspan="2">correctness</th></tr>
-  <tr><th class="bl">p50</th><th>p75</th><th>p90</th><th>p95</th><th>p99</th><th>max</th><th class="bl">p75</th><th>p90</th><th>p99</th><th class="bl">clumped</th><th>&gt;50 ms</th><th class="bl">broker conns</th><th>broker CPU</th><th>app CPU</th><th class="bl">lag p99</th><th class="bl">lost</th><th>dupes</th></tr></thead><tbody>`;
+  let h = `<thead><tr><th rowspan="2">clients</th><th rowspan="2">design</th><th class="grp" colspan="6">delivery latency</th><th class="grp" colspan="3">extra gap between words</th><th class="grp" colspan="2">jank</th><th class="grp" colspan="3">resources</th><th class="grp" colspan="1" title="how far the simulated LLM fell behind its own schedule: backpressure from the broker">producer</th><th class="grp" colspan="3">correctness</th></tr>
+  <tr><th class="bl">p50</th><th>p75</th><th>p90</th><th>p95</th><th>p99</th><th>max</th><th class="bl">p75</th><th>p90</th><th>p99</th><th class="bl">clumped</th><th>&gt;50 ms</th><th class="bl">broker conns</th><th>broker CPU</th><th>app CPU</th><th class="bl">lag p99</th><th class="bl">lost</th><th>dupes</th><th title="sessions whose page showed the whole answer: each token once, in order, then done">complete</th></tr></thead><tbody>`;
   for (const n of counts) designs.forEach((v, j) => {
     const d = v.d, r = get(v, n); if (!r) return;
     const L = r.latency_ms, G = r.jank.extra_gap_ms;
@@ -720,7 +728,7 @@ function renderTable(counts, designs, get) {
       `<td class="${cls(r.jank.pct_tokens_bursted_lt_2ms, 10, 50)} bl">${r.jank.pct_tokens_bursted_lt_2ms.toFixed(1)}%</td><td class="${cls(r.jank.pct_tokens_delayed_gt_50ms, 1, 10)}">${r.jank.pct_tokens_delayed_gt_50ms.toFixed(1)}%</td>` +
       `<td class="num bl">${r.redis.max_connections}</td><td class="${cls(r.redis.cpu_pct_avg, 15, 50)}">${r.redis.cpu_pct_avg}%</td><td class="${cls(r.server.cpu_pct_avg, 70, 90)}">${r.server.cpu_pct_avg}%</td>` +
       `<td class="${cls(r.confounds.publisher_sched_lag_ms_p99, 100, 1000)} bl">${fmtMs(r.confounds.publisher_sched_lag_ms_p99)}</td>` +
-      `<td class="${r.loss.missing ? 'num bad' : 'num'} bl">${r.loss.missing}</td><td class="num">${r.loss.duplicates}</td></tr>`;
+      `<td class="${r.loss.missing ? 'num bad' : 'num'} bl">${r.loss.missing}</td><td class="num">${r.loss.duplicates}</td>${resCell(r)}</tr>`;
   });
   $('tbl').innerHTML = h + '</tbody>';
 }
