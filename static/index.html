@@ -589,7 +589,7 @@ function renderResults(force) {
   const multiRt = new Set(designs.map(v => v.rt)).size > 1;
   const get = (v, n) => R.find(r => r.design === v.d && rtOf(r) === v.rt && r.sessions === n);
   const maxN = counts[counts.length - 1];
-  const tilePair = (fn, fmt) => `<div class="pair">${designs.map(v => { const r = get(v, maxN); return `<div><span class="sw ${D[v.d].k}"></span>${multiRt ? `<span class="rt">${RT[v.rt].name}</span>` : ''}<span class="big">${r ? fmt(fn(r)) : '–'}</span></div>`; }).join('')}</div>`;
+  const tilePair = (fn, fmt) => `<div class="pair">${designs.map(v => { const r = get(v, maxN); return `<div><span class="sw ${D[v.d].k}"></span><span class="rt">${RT[v.rt].name}</span><span class="big">${r ? fmt(fn(r)) : '–'}</span></div>`; }).join('')}</div>`;
   const lost = R.reduce((a, r) => a + r.loss.missing, 0);
   body.innerHTML = `
     <div class="tiles">
@@ -623,7 +623,7 @@ function renderResults(force) {
     scales: { x: { title: { display: true, text: 'concurrent clients', color: ink3 }, grid: { display: false } },
       y: { title: { display: true, text: yTitle, color: ink3 }, grid, border: { display: false }, ...y } }
   });
-  const series = fn => designs.map(v => ({ label: multiRt ? vLabel(v) : D[v.d].name, data: counts.map(n => { const r = get(v, n); return r ? fn(r) : null; }),
+  const series = fn => designs.map(v => ({ label: vLabel(v), data: counts.map(n => { const r = get(v, n); return r ? fn(r) : null; }),
     borderColor: css(D[v.d].c), backgroundColor: v.rt === 'bun' ? css('--surface') : css(D[v.d].c), borderDash: RT[v.rt].dash,
     pointStyle: RT[v.rt].point, borderWidth: 2, pointRadius: v.rt === 'bun' ? 5 : 4, pointHoverRadius: 7, pointBorderWidth: 2, spanGaps: true }));
   charts.lat = new Chart($('cLat'), { type: 'line', data: { labels, datasets: series(r => Math.max(0.1, r.latency_ms[view.pct])) },
@@ -693,7 +693,7 @@ function renderStrips(counts, designs, get) {
     for (const [p] of (ref ? ref.sample : [])) if (p <= span) svg += `<rect x="${X(p) - 0.6}" y="${y0 + 2}" width="1.2" height="${rowH - 4}" fill="var(--ink-3)"/>`;
     designs.forEach((v, j) => {
       const d = v.d, y = y0 + (j + 1) * (rowH + gap), r = get(v, n);
-      if (multiRt) svg += `<text x="${left - 4}" y="${y + 10}" text-anchor="end">${D[d].k} ${v.rt === 'bun' ? 'bun' : 'py'}</text>`;
+      svg += `<text x="${left - 4}" y="${y + 10}" text-anchor="end">${D[d].k} ${v.rt === 'bun' ? 'bun' : 'py'}</text>`;
       svg += `<rect x="${left}" y="${y}" width="${W - left}" height="${rowH}" fill="var(--surface-2)"/>`;
       for (const [p, a] of (r && r.sample) || []) {
         if (p > span || a > span) continue;
@@ -714,7 +714,7 @@ function renderTable(counts, designs, get) {
   for (const n of counts) designs.forEach((v, j) => {
     const d = v.d, r = get(v, n); if (!r) return;
     const L = r.latency_ms, G = r.jank.extra_gap_ms;
-    h += `<tr class="${j === 0 ? 'grpstart' : ''}"><td class="num">${j === 0 ? n.toLocaleString() : ''}</td><td><span class="sw ${D[d].k}"></span> ${D[d].k}${multiRt ? ` <span class="rt">${RT[v.rt].name}</span>` : ''}</td>` +
+    h += `<tr class="${j === 0 ? 'grpstart' : ''}"><td class="num">${j === 0 ? n.toLocaleString() : ''}</td><td><span class="sw ${D[d].k}"></span> ${D[d].k} <span class="rt">${RT[v.rt].name}</span></td>` +
       ['p50', 'p75', 'p90', 'p95', 'p99', 'max'].map((p, i) => `<td class="${cls(L[p], 150, 1000)}${i ? '' : ' bl'}">${fmtMs(L[p])}</td>`).join('') +
       ['p75', 'p90', 'p99'].map((p, i) => `<td class="${cls(G[p], 50, 250)}${i ? '' : ' bl'}">${fmtMs(Math.max(0, G[p]))}</td>`).join('') +
       `<td class="${cls(r.jank.pct_tokens_bursted_lt_2ms, 10, 50)} bl">${r.jank.pct_tokens_bursted_lt_2ms.toFixed(1)}%</td><td class="${cls(r.jank.pct_tokens_delayed_gt_50ms, 1, 10)}">${r.jank.pct_tokens_delayed_gt_50ms.toFixed(1)}%</td>` +
