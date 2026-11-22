@@ -1,0 +1,754 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Streaming Lag Lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f4f3ef; --surface: #fcfcfb; --surface-2: #efeee9; --line: #dcdad3; --line-strong: #b9b6ac;
+  --ink: #0b0b0b; --ink-2: #52514e; --ink-3: #7a7871;
+  --dA: #2a78d6; --dB: #eb6834; --dC: #1baf7a;
+  --good: #0ca30c; --warn: #fab219; --serious: #ec835a; --crit: #d03b3b;
+  --warn-bg: #fdf1d6; --crit-bg: #f9dede;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #121211; --surface: #1a1a19; --surface-2: #232321; --line: #33332f; --line-strong: #4a4a45;
+    --ink: #f0efec; --ink-2: #c3c2b7; --ink-3: #8f8e86;
+    --dA: #3987e5; --dB: #d95926; --dC: #199e70;
+    --warn-bg: #3a2f12; --crit-bg: #3c1d1d;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121211; --surface: #1a1a19; --surface-2: #232321; --line: #33332f; --line-strong: #4a4a45;
+  --ink: #f0efec; --ink-2: #c3c2b7; --ink-3: #8f8e86;
+  --dA: #3987e5; --dB: #d95926; --dC: #199e70;
+  --warn-bg: #3a2f12; --crit-bg: #3c1d1d;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 "IBM Plex Sans", system-ui, sans-serif; }
+code { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: .92em; }
+.wrap { max-width: 1240px; margin: 0 auto; padding: 0 24px 80px; }
+header { display: flex; align-items: center; gap: 16px; padding: 22px 0 14px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+header h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+header .sub { color: var(--ink-2); font-size: 13px; }
+header nav { margin-left: auto; display: flex; gap: 4px; }
+header nav a { color: var(--ink-2); text-decoration: none; font-size: 13px; padding: 6px 10px; border-radius: 6px; }
+header nav a:hover { background: var(--surface-2); color: var(--ink); }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-2); background: var(--surface); white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); flex: none; }
+.dot.ok { background: var(--good); } .dot.bad { background: var(--crit); } .dot.live { background: var(--serious); animation: pulse 1s infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+section { margin-top: 34px; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-2); margin: 0 0 12px; font-weight: 600; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 860px) { .grid2 { grid-template-columns: 1fr; } .wrap { padding: 0 16px 60px; } }
+.sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex: none; }
+.sw.A { background: var(--dA); } .sw.B { background: var(--dB); } .sw.C { background: var(--dC); }
+.rtmark { color: var(--ink-3); font-size: 11px; }
+.rt { font: 600 10.5px "IBM Plex Mono", monospace; color: var(--ink-2); border: 1px solid var(--line-strong); border-radius: 4px; padding: 0 4px; margin-left: 4px; }
+
+/* controls */
+.controls { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-end; }
+.field { display: flex; flex-direction: column; gap: 5px; }
+.field label, .field .lbl { font-size: 12px; color: var(--ink-2); }
+.field input[type=text], .field input[type=number] { font: 14px "IBM Plex Mono", monospace; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg); color: var(--ink); }
+.field input#counts { width: 260px; } .field input[type=number] { width: 92px; }
+.checks { display: flex; gap: 14px; padding-bottom: 9px; flex-wrap: wrap; }
+.check { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--ink-2); }
+button { font: 600 14px "IBM Plex Sans", sans-serif; padding: 9px 18px; border-radius: 6px; border: 1px solid transparent; cursor: pointer; }
+button.primary { background: var(--ink); color: var(--surface); }
+button.ghost { background: transparent; border-color: var(--line-strong); color: var(--ink); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+.steps { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 16px; }
+.step { font: 12px "IBM Plex Mono", monospace; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-3); display: inline-flex; gap: 6px; align-items: center; }
+.step.done { color: var(--ink); border-color: var(--line-strong); }
+.step.cur { color: var(--ink); border-color: var(--ink); font-weight: 600; }
+.err { color: var(--crit); font-size: 13px; margin-top: 10px; }
+.hint { color: var(--ink-3); font-size: 12px; margin-top: 10px; }
+
+/* live */
+.panes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+@media (max-width: 1100px) { .panes { grid-template-columns: 1fr; } }
+.pane { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+.pane.on { border-color: var(--ink-3); }
+.pane-h { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--line); background: var(--surface-2); flex-wrap: wrap; }
+.pane-h .t { font-weight: 600; font-size: 14px; }
+.pane-h .d { font-size: 12px; color: var(--ink-3); width: 100%; margin-left: 18px; margin-top: -4px; }
+.pane-h .pill { margin-left: auto; }
+.pane-txt { height: 210px; overflow-y: auto; padding: 14px 16px; font-size: 16.5px; line-height: 1.7; }
+.pane-txt .w { animation: fadein .25s ease-out; border-radius: 3px; }
+.pane-txt .w.slow { background: var(--warn-bg); } .pane-txt .w.vslow { background: var(--crit-bg); }
+.pane-txt .caret { display: inline-block; width: 8px; height: 1.1em; vertical-align: text-bottom; background: var(--ink-3); animation: pulse 1s infinite; }
+.pane-txt .idle { color: var(--ink-3); font-size: 14px; }
+@keyframes fadein { from { opacity: 0; } }
+.pane canvas { width: 100%; height: 34px; display: block; border-top: 1px solid var(--line); }
+.pane-stats { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); }
+.pane-stats div { padding: 8px 10px; border-right: 1px solid var(--line); }
+.pane-stats div:last-child { border-right: 0; }
+.k { font-size: 11px; color: var(--ink-3); text-transform: uppercase; letter-spacing: .05em; }
+.v { font: 600 16px "IBM Plex Mono", monospace; }
+.legend-inline { display: flex; gap: 14px; font-size: 12px; color: var(--ink-2); flex-wrap: wrap; align-items: center; }
+.legend-inline span { display: inline-flex; align-items: center; gap: 6px; }
+.legend-inline i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.sysrow { display: grid; grid-template-columns: 1.3fr repeat(6, 1fr); margin-top: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.sysrow > div { padding: 10px 14px; border-right: 1px solid var(--line); }
+.sysrow > div:last-child { border-right: 0; }
+.sysrow .v { font-size: 18px; }
+@media (max-width: 860px) { .sysrow { grid-template-columns: repeat(3, 1fr); } }
+
+/* results */
+.toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; }
+.seg button { border-radius: 0; padding: 5px 11px; font: 500 12px "IBM Plex Mono", monospace; background: transparent; color: var(--ink-2); border: 0; border-right: 1px solid var(--line); }
+.seg button:last-child { border-right: 0; }
+.seg button.on { background: var(--ink); color: var(--surface); }
+.chart-card h3 { margin: 0 0 2px; font-size: 15px; }
+.chart-card .hd { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.chart-card p { margin: 0; font-size: 12px; color: var(--ink-3); }
+.chart-box { position: relative; height: 260px; }
+.cmp-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 6px; }
+@media (max-width: 1000px) { .cmp-grid { grid-template-columns: 1fr; } }
+.cmp-grid h4 { margin: 0 0 4px; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.cmp-grid .chart-box { height: 220px; }
+.cmp-x { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.cmp-x span { font: 12px "IBM Plex Mono", monospace; color: var(--ink-2); background: var(--surface-2); border-radius: 4px; padding: 2px 7px; }
+.cmp-x b { color: var(--ink); font-weight: 600; }
+.cmp-key { display: flex; gap: 16px; font-size: 12px; color: var(--ink-2); margin-top: 4px; }
+.cmp-key span { display: inline-flex; align-items: center; gap: 6px; }
+.cmp-key i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 16px; }
+@media (max-width: 860px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
+.tile .k { text-transform: none; letter-spacing: 0; font-size: 12px; color: var(--ink-2); }
+.tile .pair { display: flex; gap: 18px; margin-top: 6px; flex-wrap: wrap; }
+.tile .pair div { display: flex; align-items: baseline; gap: 6px; }
+.tile .big { font: 600 24px "IBM Plex Mono", monospace; letter-spacing: -0.02em; }
+.tile .s { font-size: 12px; color: var(--ink-3); margin-top: 4px; }
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { padding: 7px 10px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-weight: 600; color: var(--ink-2); font-size: 12px; background: var(--surface-2); }
+th.grp { text-align: center; border-left: 1px solid var(--line); }
+td:first-child, th:first-child, td:nth-child(2), th:nth-child(2) { text-align: left; }
+td.num { font-family: "IBM Plex Mono", monospace; }
+td.bad { color: var(--crit); font-weight: 600; } td.warnc { color: var(--serious); font-weight: 600; }
+tr.grpstart td { border-top: 2px solid var(--line-strong); }
+.bl { border-left: 1px solid var(--line); }
+select { font: 14px "IBM Plex Sans", sans-serif; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); }
+.strips-svg text { font: 11px "IBM Plex Mono", monospace; fill: var(--ink-2); }
+.empty { color: var(--ink-3); font-size: 14px; padding: 28px; text-align: center; }
+
+/* design */
+.tabs { display: inline-flex; gap: 4px; margin-bottom: 14px; }
+.tabs button { background: transparent; border: 1px solid var(--line); color: var(--ink-2); font-weight: 500; display: inline-flex; align-items: center; gap: 8px; }
+.tabs button.on { border-color: var(--ink); color: var(--ink); background: var(--surface); }
+.diagram svg { width: 100%; height: auto; display: block; }
+.diagram .box { fill: var(--surface-2); stroke: var(--line-strong); stroke-width: 1.2; }
+.diagram .box.hot { stroke-width: 1.8; }
+.diagram .sub { fill: var(--surface); stroke: var(--line); }
+.diagram .t1 { font: 600 14px "IBM Plex Sans", sans-serif; fill: var(--ink); }
+.diagram .t2 { font: 12px "IBM Plex Mono", monospace; fill: var(--ink-2); }
+.diagram .t3 { font: 11px "IBM Plex Sans", sans-serif; fill: var(--ink-3); }
+.diagram .wire { stroke: var(--ink-3); stroke-width: 1.5; fill: none; }
+.diagram .wire.dash { stroke-dasharray: 5 4; }
+.diagram .badge circle { fill: var(--ink); }
+.diagram .badge text { font: 700 12px "IBM Plex Sans", sans-serif; fill: var(--surface); }
+.callouts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px 24px; margin-top: 16px; }
+@media (max-width: 860px) { .callouts { grid-template-columns: 1fr; } }
+.callout { display: grid; grid-template-columns: 26px 1fr; gap: 10px; font-size: 13.5px; color: var(--ink-2); }
+.callout b { color: var(--ink); }
+.callout .n { width: 22px; height: 22px; border-radius: 50%; background: var(--ink); color: var(--surface); font: 700 12px "IBM Plex Sans"; display: grid; place-items: center; margin-top: 1px; }
+.callout.bad .n { background: var(--crit); color: #fff; }
+.callout.good .n { background: var(--good); color: #fff; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div>
+    <h1>Streaming Lag Lab</h1>
+    <div class="sub">Three token-delivery designs under the same load: does streaming stay smooth as clients grow?</div>
+  </div>
+  <span class="pill" id="vk"><span class="dot"></span> Valkey</span>
+  <span class="pill" id="nt"><span class="dot"></span> NATS</span>
+  <nav><a href="#run">Run</a><a href="#live">Live</a><a href="#results">Results</a><a href="#design">Designs</a></nav>
+</header>
+
+<section id="run">
+  <h2>Run a sweep</h2>
+  <div class="card">
+    <div class="controls">
+      <div class="field"><label for="counts">Client connections</label><input id="counts" type="text" value="250, 1000, 2500, 5000"></div>
+      <div class="field"><label for="rate">Tokens / s per stream</label><input id="rate" type="number" value="10" min="1" max="100"></div>
+      <div class="field"><label for="tokens">Tokens per answer</label><input id="tokens" type="number" value="100" min="10" max="2000"></div>
+      <div class="field"><span class="lbl">Designs</span>
+        <div class="checks">
+          <label class="check"><input type="checkbox" id="dPool" checked><span class="sw A"></span>A · consumer pool</label>
+          <label class="check"><input type="checkbox" id="dPubsub" checked><span class="sw B"></span>B · pub/sub notify</label>
+          <label class="check"><input type="checkbox" id="dNats" checked><span class="sw C"></span>C · NATS JetStream</label>
+        </div>
+      </div>
+      <div class="field"><span class="lbl">App runtime</span>
+        <div class="checks">
+          <label class="check"><input type="checkbox" id="rtPython" checked>Python · FastAPI <span class="rtmark">●</span></label>
+          <label class="check"><input type="checkbox" id="rtBun">Bun · TypeScript <span class="rtmark">◆</span></label>
+        </div>
+      </div>
+      <div class="field"><span class="lbl">Options</span>
+        <div class="checks"><label class="check"><input type="checkbox" id="wakeup">A: wake-up stream fix</label><label class="check"><input type="checkbox" id="bUnbatched">B: unbatched (1 read per notification)</label><label class="check">C layout <select id="cStream"><option value="grouped">one stream + consumer per 100 keys</option><option value="per_key">one stream per key</option><option value="single">one shared stream</option></select></label></div>
+      </div>
+      <button class="primary" id="startBtn">Start sweep</button>
+      <button class="ghost" id="stopBtn" disabled>Stop</button>
+    </div>
+    <div class="steps" id="steps"></div>
+    <div class="err" id="err"></div>
+    <div class="hint">For each client count, the selected designs run one after another (A, then B, then C), each once per selected runtime: the same N simulated browsers over SSE and the same token schedule, never at the same time. The runtime only changes the app server (Python FastAPI or Bun); the broker, publisher and load clients are identical. Valkey and NATS run natively on this Mac (no container VM in the network path); NATS is capped at 4 cores. This page watches session #0 of each run live. Each run takes about (tokens ÷ rate) + 10 s.</div>
+  </div>
+</section>
+
+<section id="live">
+  <h2>Live: the same answer through each design</h2>
+  <div class="panes">
+    <div class="pane" id="paneA">
+      <div class="pane-h"><span class="sw A"></span><span class="t">A · Consumer pool</span><span class="pill" id="pillA"><span class="dot"></span> waiting</span>
+        <span class="d">50 workers × <code>XREAD BLOCK 5000</code> over 100 keys each</span></div>
+      <div class="pane-txt" id="txtA"></div>
+      <canvas id="stripA"></canvas>
+      <div class="pane-stats"><div><div class="k">tokens</div><div class="v" id="nA">0</div></div><div><div class="k">lag now</div><div class="v" id="lagA">–</div></div><div><div class="k">lag p90</div><div class="v" id="p90A">–</div></div><div><div class="k">longest gap</div><div class="v" id="gapA">–</div></div></div>
+    </div>
+    <div class="pane" id="paneB">
+      <div class="pane-h"><span class="sw B"></span><span class="t">B · Pub/Sub notify + single-key XREAD</span><span class="pill" id="pillB"><span class="dot"></span> waiting</span>
+        <span class="d"><code>PUBLISH n:&lt;sid&gt;</code> → <code>XREAD STREAMS tok:&lt;sid&gt; last_id</code>, pipelined in batches</span></div>
+      <div class="pane-txt" id="txtB"></div>
+      <canvas id="stripB"></canvas>
+      <div class="pane-stats"><div><div class="k">tokens</div><div class="v" id="nB">0</div></div><div><div class="k">lag now</div><div class="v" id="lagB">–</div></div><div><div class="k">lag p90</div><div class="v" id="p90B">–</div></div><div><div class="k">longest gap</div><div class="v" id="gapB">–</div></div></div>
+    </div>
+    <div class="pane" id="paneC">
+      <div class="pane-h"><span class="sw C"></span><span class="t">C · NATS JetStream</span><span class="pill" id="pillC"><span class="dot"></span> waiting</span>
+        <span class="d">one stream <code>TOK_G&lt;g&gt;</code> + one ordered consumer per 100 sessions</span></div>
+      <div class="pane-txt" id="txtC"></div>
+      <canvas id="stripC"></canvas>
+      <div class="pane-stats"><div><div class="k">tokens</div><div class="v" id="nC">0</div></div><div><div class="k">lag now</div><div class="v" id="lagC">–</div></div><div><div class="k">lag p90</div><div class="v" id="p90C">–</div></div><div><div class="k">longest gap</div><div class="v" id="gapC">–</div></div></div>
+    </div>
+  </div>
+  <div class="legend-inline" style="margin-top:10px">
+    <span>Strip under each pane: one tick per word, positioned by when it arrived, across the whole answer.</span>
+    <span><i style="background:var(--warn-bg);border:1px solid var(--warn)"></i>word &gt; 150 ms late</span>
+    <span><i style="background:var(--crit-bg);border:1px solid var(--crit)"></i>word &gt; 1 s late</span>
+  </div>
+  <div class="sysrow">
+    <div><div class="k">now running</div><div class="v" id="mRun" style="font-size:14px">–</div></div>
+    <div><div class="k">connected clients</div><div class="v" id="mAct">–</div></div>
+    <div><div class="k">tokens / s</div><div class="v" id="mTps">–</div></div>
+    <div><div class="k">broker conns</div><div class="v" id="mConn">–</div></div>
+    <div><div class="k">broker CPU</div><div class="v" id="mVcpu">–</div></div>
+    <div><div class="k">app CPU</div><div class="v" id="mScpu">–</div></div>
+    <div><div class="k">event-loop stall</div><div class="v" id="mLag">–</div></div>
+  </div>
+</section>
+
+<section id="results">
+  <div class="toolbar">
+    <h2 style="margin:0">Results by client count</h2>
+    <select id="sweepSel"></select>
+    <span class="hint" id="sweepMeta" style="margin:0"></span>
+  </div>
+  <div id="resultsBody"><div class="card empty">No sweeps yet. Run one above.</div></div>
+</section>
+
+<section id="design">
+  <h2>Designs under test</h2>
+  <div class="tabs"><button class="on" data-tab="A"><span class="sw A"></span>A · Consumer pool</button><button data-tab="B"><span class="sw B"></span>B · Pub/Sub notify</button><button data-tab="C"><span class="sw C"></span>C · NATS JetStream</button></div>
+
+  <div class="card diagram" id="designA">
+    <svg viewBox="0 0 1160 360" role="img" aria-label="Design A: publisher XADDs to Valkey; 50 pool workers each XREAD BLOCK across 100 stream keys and push to per-session queues feeding SSE">
+      <defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--ink-3)"/></marker></defs>
+      <rect class="box" x="20" y="130" width="170" height="120" rx="8"/>
+      <text class="t1" x="36" y="160">LLM publisher</text><text class="t2" x="36" y="184">XADD tok:&lt;sid&gt; *</text><text class="t2" x="36" y="202">  t s p</text><text class="t3" x="36" y="230">one stream per answer</text>
+      <rect class="box" x="260" y="90" width="200" height="200" rx="8"/>
+      <text class="t1" x="278" y="120">Valkey</text><text class="t3" x="278" y="138">single thread · maxclients 10k</text>
+      <rect class="sub" x="278" y="152" width="164" height="20" rx="3"/><text class="t2" x="286" y="166">tok:0</text>
+      <rect class="sub" x="278" y="176" width="164" height="20" rx="3"/><text class="t2" x="286" y="190">tok:1</text>
+      <rect class="sub" x="278" y="200" width="164" height="20" rx="3"/><text class="t2" x="286" y="214">tok:2</text>
+      <text class="t2" x="286" y="240">…</text>
+      <rect class="sub" x="278" y="250" width="164" height="20" rx="3"/><text class="t2" x="286" y="264">tok:4999</text>
+      <rect class="box hot" x="540" y="70" width="250" height="240" rx="8" style="stroke:var(--dA)"/>
+      <text class="t1" x="558" y="100">FastAPI process (1 event loop)</text><text class="t3" x="558" y="118">50 workers · 1 Valkey conn each</text>
+      <rect class="sub" x="558" y="132" width="214" height="44" rx="5"/><text class="t2" x="568" y="150">worker 0 · 100 keys</text><text class="t3" x="568" y="167">cursor map {key: last_id}</text>
+      <rect class="sub" x="558" y="184" width="214" height="44" rx="5"/><text class="t2" x="568" y="202">worker 1 · 100 keys</text><text class="t3" x="568" y="219">cursor map {key: last_id}</text>
+      <text class="t2" x="568" y="248">…</text>
+      <rect class="sub" x="558" y="256" width="214" height="40" rx="5"/><text class="t2" x="568" y="281">worker 49 · 100 keys</text>
+      <rect class="box" x="850" y="110" width="130" height="160" rx="8"/>
+      <text class="t1" x="866" y="140">asyncio.Queue</text><text class="t3" x="866" y="158">one per session</text><text class="t1" x="866" y="200">SSE</text><text class="t2" x="866" y="220">/stream/{sid}</text><text class="t3" x="866" y="250">N open responses</text>
+      <rect class="box" x="1030" y="120" width="112" height="140" rx="8"/>
+      <text class="t1" x="1046" y="150">Browsers</text><text class="t2" x="1046" y="174">× N</text><text class="t3" x="1046" y="200">EventSource</text>
+      <path id="a1" class="wire" d="M190,190 L258,190" marker-end="url(#arr)"/>
+      <path id="a2" class="wire" d="M462,170 C500,170 500,150 538,150" marker-end="url(#arr)"/>
+      <path class="wire" d="M538,210 C500,210 500,230 462,230" marker-end="url(#arr)"/>
+      <path id="a3" class="wire" d="M790,190 L848,190" marker-end="url(#arr)"/>
+      <path id="a4" class="wire" d="M980,190 L1028,190" marker-end="url(#arr)"/>
+      <text class="t2" x="198" y="180">XADD</text><text class="t2" x="470" y="136">tokens</text>
+      <text class="t2" x="384" y="326">XREAD BLOCK 5000</text><text class="t2" x="384" y="342">STREAMS k1..k100 id1..id100</text>
+      <text class="t3" x="466" y="62">50 connections total</text>
+      <circle r="4" fill="var(--dA)"><animateMotion dur="1.2s" repeatCount="indefinite"><mpath href="#a1"/></animateMotion></circle>
+      <circle r="4" fill="var(--dA)"><animateMotion dur="1.6s" repeatCount="indefinite" keyTimes="0;0.7;1" keyPoints="0;0;1" calcMode="linear"><mpath href="#a2"/></animateMotion></circle>
+      <circle r="4" fill="var(--dA)"><animateMotion dur="1.6s" begin="0.15s" repeatCount="indefinite" keyTimes="0;0.7;1" keyPoints="0;0;1" calcMode="linear"><mpath href="#a2"/></animateMotion></circle>
+      <circle r="4" fill="var(--dA)"><animateMotion dur="0.9s" repeatCount="indefinite"><mpath href="#a3"/></animateMotion></circle>
+      <circle r="4" fill="var(--dA)"><animateMotion dur="0.9s" repeatCount="indefinite"><mpath href="#a4"/></animateMotion></circle>
+      <g class="badge"><circle cx="500" cy="190" r="11"/><text x="496" y="194">1</text></g>
+      <g class="badge"><circle cx="790" cy="72" r="11"/><text x="786" y="76">2</text></g>
+      <g class="badge"><circle cx="772" cy="132" r="11"/><text x="768" y="136">3</text></g>
+      <g class="badge"><circle cx="460" cy="92" r="11"/><text x="456" y="96">4</text></g>
+    </svg>
+    <div class="callouts">
+      <div class="callout bad"><span class="n">1</span><div><b>Every wake-up re-sends all 100 keys.</b> Valkey re-registers the block on 100 keys for each XREAD, and Python builds 200 arguments for it. Measured: XREAD 91 µs per call against 0.87 µs for XADD. With sparse traffic each XREAD returns about one token, so Valkey CPU goes up as load goes down.</div></div>
+      <div class="callout bad"><span class="n">2</span><div><b>One event loop does everything.</b> Reply parsing, routing and N SSE writes all share one core. Once it's saturated, workers re-issue XREAD late, XREAD returns 1,000+ entries at once, and tokens reach the browser in clumps.</div></div>
+      <div class="callout bad"><span class="n">3</span><div><b>A new session isn't seen until its worker wakes.</b> You can't add a key to an XREAD that's already blocking. If the other streams on that worker are quiet, the first token waits up to the 5 s BLOCK timeout. The “wake-up” option adds a per-worker control stream to fix this.</div></div>
+      <div class="callout bad"><span class="n">4</span><div><b>Cluster mode rejects it.</b> One XREAD over arbitrary keys fails with <code>CROSSSLOT</code>. Each worker's keys would need a shared hash tag, which puts that worker's whole load on one shard.</div></div>
+    </div>
+  </div>
+
+  <div class="card diagram" id="designB" hidden>
+    <svg viewBox="0 0 1160 380" role="img" aria-label="Design B: publisher XADDs then PUBLISHes a nudge on the session channel; one subscriber connection receives nudges; the hub reads only that session's stream from its last delivered id and pushes to its SSE queue">
+      <defs><marker id="arrB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--ink-3)"/></marker></defs>
+      <rect class="box" x="20" y="120" width="180" height="140" rx="8"/>
+      <text class="t1" x="36" y="150">LLM publisher</text>
+      <text class="t2" x="36" y="176">1 XADD tok:&lt;sid&gt; *</text><text class="t2" x="36" y="196">2 PUBLISH n:&lt;sid&gt; ""</text>
+      <text class="t3" x="36" y="222">same pipeline, in order:</text><text class="t3" x="36" y="238">entry exists before the nudge</text>
+      <rect class="box" x="270" y="70" width="210" height="250" rx="8"/>
+      <text class="t1" x="288" y="100">Valkey</text>
+      <text class="t3" x="288" y="122">streams (durable, replayable)</text>
+      <rect class="sub" x="288" y="130" width="174" height="20" rx="3"/><text class="t2" x="296" y="144">tok:0 … tok:4999</text>
+      <text class="t3" x="288" y="178">channels (fire-and-forget)</text>
+      <rect class="sub" x="288" y="186" width="174" height="20" rx="3"/><text class="t2" x="296" y="200">n:0 … n:4999</text>
+      <text class="t3" x="288" y="244">1 subscriber conn</text><text class="t3" x="288" y="260">+ 49 read conns = 50</text>
+      <rect class="box hot" x="560" y="40" width="270" height="300" rx="8" style="stroke:var(--dB)"/>
+      <text class="t1" x="578" y="70">FastAPI process (1 event loop)</text>
+      <text class="t3" x="578" y="88">Notify hub</text>
+      <rect class="sub" x="578" y="100" width="234" height="44" rx="5"/><text class="t2" x="588" y="118">subscriber · 1 conn</text><text class="t3" x="588" y="135">SUBSCRIBE n:&lt;sid&gt; per connected client</text>
+      <rect class="sub" x="578" y="152" width="234" height="98" rx="5"/>
+      <text class="t2" x="588" y="170">registry</text>
+      <text style="white-space:pre" class="t3" x="588" y="190">sid   last_id     reading  dirty</text>
+      <text style="white-space:pre" class="t2" x="588" y="208">0     1732…-0     no       no</text>
+      <text style="white-space:pre" class="t2" x="588" y="226">1     1732…-3     yes      yes</text>
+      <text class="t3" x="588" y="244">…one row per connected client</text>
+      <rect class="sub" x="578" y="258" width="234" height="70" rx="5"/>
+      <text class="t2" x="588" y="276">read pool · 49 conns</text>
+      <text class="t3" x="588" y="294">XREAD COUNT 500</text><text class="t3" x="588" y="310">STREAMS tok:&lt;sid&gt; &lt;last_id&gt;   (1 key, no BLOCK)</text>
+      <rect class="box" x="890" y="120" width="120" height="150" rx="8"/>
+      <text class="t1" x="904" y="150">asyncio.Queue</text><text class="t3" x="904" y="168">one per session</text><text class="t1" x="904" y="208">SSE</text><text class="t2" x="904" y="228">/stream/{sid}</text>
+      <rect class="box" x="1050" y="130" width="96" height="130" rx="8"/>
+      <text class="t1" x="1062" y="160">Browsers</text><text class="t2" x="1062" y="184">× N</text>
+      <path id="b1" class="wire" d="M200,180 L268,180" marker-end="url(#arrB)"/>
+      <path id="b2" class="wire dash" d="M480,196 C520,196 520,122 576,122" marker-end="url(#arrB)"/>
+      <path id="b3" class="wire" d="M576,300 C520,300 520,150 482,150" marker-end="url(#arrB)"/>
+      <path id="b4" class="wire" d="M482,160 C530,160 530,290 576,290" marker-end="url(#arrB)"/>
+      <path id="b5" class="wire" d="M812,200 L888,200" marker-end="url(#arrB)"/>
+      <path id="b6" class="wire" d="M1010,195 L1048,195" marker-end="url(#arrB)"/>
+      <text class="t3" x="492" y="96">notify (no data)</text>
+      <text class="t3" x="492" y="360">read only that one stream from last_id</text>
+      <circle r="4" fill="var(--dB)"><animateMotion dur="1.0s" repeatCount="indefinite"><mpath href="#b1"/></animateMotion></circle>
+      <circle r="3" fill="none" stroke="var(--dB)" stroke-width="1.5"><animateMotion dur="1.0s" begin="0.2s" repeatCount="indefinite"><mpath href="#b2"/></animateMotion></circle>
+      <circle r="4" fill="var(--dB)"><animateMotion dur="1.0s" begin="0.5s" repeatCount="indefinite"><mpath href="#b4"/></animateMotion></circle>
+      <circle r="4" fill="var(--dB)"><animateMotion dur="0.8s" repeatCount="indefinite"><mpath href="#b5"/></animateMotion></circle>
+      <circle r="4" fill="var(--dB)"><animateMotion dur="0.8s" repeatCount="indefinite"><mpath href="#b6"/></animateMotion></circle>
+      <g class="badge"><circle cx="520" cy="160" r="11"/><text x="516" y="164">1</text></g>
+      <g class="badge"><circle cx="812" cy="160" r="11"/><text x="808" y="164">2</text></g>
+      <g class="badge"><circle cx="812" cy="102" r="11"/><text x="808" y="106">3</text></g>
+      <g class="badge"><circle cx="480" cy="72" r="11"/><text x="476" y="76">4</text></g>
+      <g class="badge"><circle cx="830" cy="42" r="11"/><text x="826" y="46">5</text></g>
+    </svg>
+    <div class="callouts">
+      <div class="callout good"><span class="n">1</span><div><b>Notify, then pull one key.</b> Each token costs one PUBLISH plus one single-key XREAD. Nothing re-registers 100 keys, so the cost per read stays flat however many sessions are connected.</div></div>
+      <div class="callout good"><span class="n">2</span><div><b>The registry holds each client's last delivered ID.</b> At most one read is in flight per session. Notifications that arrive during a read only set <code>dirty</code>, and they merge into one follow-up read from <code>last_id</code>.</div></div>
+      <div class="callout good"><span class="n">3</span><div><b>No loss, even though Pub/Sub can drop messages.</b> Once Valkey confirms the SUBSCRIBE, a catch-up read picks up anything published earlier. If a nudge is lost, the next one reads from <code>last_id</code> and fills the gap. Caveat: if the subscriber connection drops, every session needs a re-scan, which this prototype doesn't do yet.</div></div>
+      <div class="callout"><span class="n">4</span><div><b>Cluster: use sharded Pub/Sub.</b> <code>SPUBLISH</code> / <code>SSUBSCRIBE</code> keep each channel on its key's shard, and single-key XREAD never hits CROSSSLOT. The cost is one subscriber connection per shard.</div></div>
+      <div class="callout bad"><span class="n">5</span><div><b>Still one event loop.</b> Parsing notifications, running the reads and writing N SSE streams all share one Python core, and there's one notification per token. The live panes and the results show where this limit kicks in.</div></div>
+    </div>
+  </div>
+
+  <div class="card diagram" id="designC" hidden>
+    <svg viewBox="0 0 1160 380" role="img" aria-label="Design C: publisher publishes to subject tok.sid; stream TOK_G captures 100 sessions' subjects in NATS JetStream; one ordered push consumer per group of 100, routed by subject in the app delivered over one NATS connection to the app, which pushes to the session queue">
+      <defs><marker id="arrC" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--ink-3)"/></marker></defs>
+      <rect class="box" x="20" y="120" width="180" height="140" rx="8"/>
+      <text class="t1" x="36" y="150">LLM publisher</text>
+      <text class="t2" x="36" y="176">js.publish_async(</text><text class="t2" x="36" y="194">  "tok.&lt;sid&gt;", …)</text>
+      <text class="t3" x="36" y="222">await all PubAcks per tick</text><text class="t3" x="36" y="238">(stored before it returns)</text>
+      <rect class="box" x="270" y="50" width="250" height="290" rx="8"/>
+      <text class="t1" x="288" y="80">NATS server · JetStream</text>
+      <text class="t3" x="288" y="98">Go, multi-threaded</text>
+      <text class="t3" x="288" y="122">one stream per 100 sessions (memory, R1)</text>
+      <rect class="sub" x="288" y="130" width="214" height="62" rx="3"/>
+      <text class="t2" x="296" y="148">TOK_G&lt;g&gt;  ← tok.&lt;100g … 100g+99&gt;</text>
+      <text class="t3" x="296" y="166">TOK_G0 … TOK_G49</text>
+      <text class="t3" x="296" y="182">50 streams, 100 subjects each</text>
+      <text class="t3" x="288" y="210">options: stream per key · one shared stream</text>
+      <text class="t3" x="288" y="240">one ordered consumer per group, app routes by subject</text>
+      <rect class="sub" x="288" y="248" width="214" height="78" rx="3"/>
+      <text class="t2" x="298" y="266">ephemeral · push · ack none</text>
+      <text class="t2" x="298" y="284">flow control + heartbeat</text>
+      <text class="t2" x="298" y="302">server tracks delivered seq</text>
+      <text class="t3" x="298" y="318">gap → client recreates from next seq</text>
+      <rect class="box hot" x="600" y="90" width="230" height="200" rx="8" style="stroke:var(--dC)"/>
+      <text class="t1" x="618" y="120">FastAPI process (1 event loop)</text>
+      <text class="t3" x="618" y="138">NatsHub</text>
+      <rect class="sub" x="618" y="150" width="194" height="40" rx="5"/><text class="t2" x="628" y="168">1 NATS connection</text><text class="t3" x="628" y="183">multiplexes every subscription</text>
+      <rect class="sub" x="618" y="198" width="194" height="80" rx="5"/>
+      <text class="t2" x="628" y="216">registry</text>
+      <text class="t3" x="628" y="234">sid → subscription, queues</text>
+      <text class="t3" x="628" y="252">callback per message</text>
+      <text class="t3" x="628" y="268">→ put on the session's queue</text>
+      <rect class="box" x="890" y="120" width="120" height="150" rx="8"/>
+      <text class="t1" x="904" y="150">asyncio.Queue</text><text class="t3" x="904" y="168">one per session</text><text class="t1" x="904" y="208">SSE</text><text class="t2" x="904" y="228">/stream/{sid}</text>
+      <rect class="box" x="1050" y="130" width="96" height="130" rx="8"/>
+      <text class="t1" x="1062" y="160">Browsers</text><text class="t2" x="1062" y="184">× N</text>
+      <path id="c1" class="wire" d="M200,180 L268,180" marker-end="url(#arrC)"/>
+      <path id="c2" class="wire" d="M502,286 C560,286 560,170 616,170" marker-end="url(#arrC)"/>
+      <path id="c3" class="wire" d="M812,200 L888,200" marker-end="url(#arrC)"/>
+      <path id="c4" class="wire" d="M1010,195 L1048,195" marker-end="url(#arrC)"/>
+      <text class="t3" x="206" y="170">publish</text>
+      <text class="t3" x="528" y="320">server pushes messages</text><text class="t3" x="528" y="334">(no polling, no cursors in the app)</text>
+      <circle r="4" fill="var(--dC)"><animateMotion dur="1.0s" repeatCount="indefinite"><mpath href="#c1"/></animateMotion></circle>
+      <circle r="4" fill="var(--dC)"><animateMotion dur="1.1s" begin="0.3s" repeatCount="indefinite"><mpath href="#c2"/></animateMotion></circle>
+      <circle r="4" fill="var(--dC)"><animateMotion dur="0.8s" repeatCount="indefinite"><mpath href="#c3"/></animateMotion></circle>
+      <circle r="4" fill="var(--dC)"><animateMotion dur="0.8s" repeatCount="indefinite"><mpath href="#c4"/></animateMotion></circle>
+      <g class="badge"><circle cx="560" cy="230" r="11"/><text x="556" y="234">1</text></g>
+      <g class="badge"><circle cx="502" cy="250" r="11"/><text x="498" y="254">2</text></g>
+      <g class="badge"><circle cx="502" cy="132" r="11"/><text x="498" y="136">3</text></g>
+      <g class="badge"><circle cx="830" cy="92" r="11"/><text x="826" y="96">4</text></g>
+    </svg>
+    <div class="callouts">
+      <div class="callout good"><span class="n">1</span><div><b>The server pushes; the app never polls.</b> Every client's ordered consumer delivers over a single NATS connection. Nothing re-registers keys and there's no notify-then-read round trip, so each token takes one hop from the server to the app.</div></div>
+      <div class="callout good"><span class="n">2</span><div><b>The server keeps the cursor.</b> JetStream tracks each consumer's delivered sequence, so the app's registry only maps a session to its subscription. The ordered consumer spots gaps or missed heartbeats and recreates itself from the next expected sequence, so no tokens are lost.</div></div>
+      <div class="callout"><span class="n">3</span><div><b>One stream and one consumer per 100 sessions by default</b>, like design A's 100 keys per worker: <code>TOK_G&lt;g&gt;</code> captures 100 subjects, ONE ordered consumer reads it, and the app routes each message to its session by subject. That keeps NATS at 231 goroutines instead of 20,031 at 5,000 clients and brings the p99 tail into B's range. With the <i>per key</i> option, each <code>TOK_&lt;sid&gt;</code> holds only its own session's tokens and every client gets its own consumer. With the shared-stream option (<code>TOK</code> ← <code>tok.&gt;</code>), every consumer has to scan past other sessions' messages under the stream's store lock: 71% of NATS CPU in our profile at 2,500 clients. Cost of per key: 5,000 stream objects (1.9 s to create on a single node), and in a cluster each replicated stream runs its own Raft group.</div></div>
+      <div class="callout bad"><span class="n">4</span><div><b>Still one Python event loop.</b> nats-py parses every message in Python, and the app still writes N SSE streams. The broker does real work too: NATS handled persistence, consumers and flow control at around one core for 25k tokens/s in these runs.</div></div>
+    </div>
+  </div>
+</section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const fmtMs = v => v == null || isNaN(v) ? '–' : v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1) + ' s' : (v < 10 ? v.toFixed(1) : Math.round(v)) + ' ms';
+const fmtN = v => v == null ? '–' : v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1) + 'k' : String(Math.round(v));
+const pctl = (arr, p) => { if (!arr.length) return null; const s = [...arr].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(s.length * p / 100))]; };
+const D = { pool: { k: 'A', name: 'A · consumer pool', c: '--dA' }, pubsub: { k: 'B', name: 'B · pub/sub notify', c: '--dB' },
+  nats: { k: 'C', name: 'C · NATS JetStream', c: '--dC' } };
+const DESIGNS = Object.keys(D);
+const RT = { python: { name: 'Python', point: 'circle', dash: [] }, bun: { name: 'Bun', point: 'rectRot', dash: [6, 4] } };
+const RUNTIMES = Object.keys(RT);
+const rtOf = r => r.runtime || 'python';
+const vLabel = v => `${D[v.d].k} · ${RT[v.rt].name}`;
+
+/* ---------- controls ---------- */
+let st = {};
+$('startBtn').onclick = async () => {
+  $('err').textContent = '';
+  const counts = $('counts').value.split(/[\s,]+/).map(Number).filter(n => n > 0);
+  const designs = [['pool', 'dPool'], ['pubsub', 'dPubsub'], ['nats', 'dNats']].filter(([, id]) => $(id).checked).map(([d]) => d);
+  const runtimes = [['python', 'rtPython'], ['bun', 'rtBun']].filter(([, id]) => $(id).checked).map(([r]) => r);
+  const r = await fetch('/api/sweep', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ counts, designs, runtimes, rate: +$('rate').value, tokens: +$('tokens').value, wakeup: $('wakeup').checked, b_unbatched: $('bUnbatched').checked, c_stream: $('cStream').value }) });
+  if (!r.ok) { $('err').textContent = (await r.json()).detail; return; }
+  poll();
+};
+$('stopBtn').onclick = () => fetch('/api/stop', { method: 'POST' });
+
+function renderSteps() {
+  const el = $('steps'); el.innerHTML = '';
+  const rts = st.runtimes && st.runtimes.length ? st.runtimes : ['python'];
+  const plan = (st.counts || []).flatMap(n => (st.designs || []).flatMap(d => rts.map(rt => [n, d, rt])));
+  const curIdx = plan.findIndex(([n, d, rt]) => n === st.current && d === st.current_design && rt === st.current_runtime);
+  plan.forEach(([n, d, rt], i) => {
+    const s = document.createElement('span');
+    s.className = 'step' + (i === curIdx ? ' cur' : (st.running ? i < curIdx : st.sweep_id) ? ' done' : '');
+    s.innerHTML = `<span class="sw ${D[d].k}"></span>${n.toLocaleString()} · ${D[d].k}` + (rts.length > 1 ? ' · ' + RT[rt].name : '') + (i === curIdx && st.run ? ' · ' + st.run.phase : '');
+    el.appendChild(s);
+  });
+}
+
+/* ---------- live panes ---------- */
+const panes = { pool: mkPane(), pubsub: mkPane(), nats: mkPane() };
+function mkPane() { return { key: null, es: null, n: 0, lags: [], arr: [], last: null, maxGap: 0, t0: null, clients: null, live: false }; }
+function resetPane(d, clients) {
+  const P = panes[d], K = D[d].k;
+  if (P.es) P.es.close();
+  Object.assign(P, mkPane(), { clients, rt: P.rt });
+  $('txt' + K).innerHTML = '<span class="caret"></span>';
+  $('n' + K).textContent = '0';
+  ['lag', 'p90', 'gap'].forEach(i => $(i + K).textContent = '–');
+}
+function watch(d, run, key) {
+  resetPane(d, st.current);
+  const P = panes[d], K = D[d].k;
+  P.key = key; P.live = true;
+  const es = new EventSource(run.server_url + '/stream/0');
+  es.onmessage = ev => {
+    const [, pub, , word] = ev.data.split('|');
+    const now = Date.now(), pubMs = Number(pub) / 1e6, lag = Math.max(0, now - pubMs);
+    if (P.t0 == null) P.t0 = pubMs;
+    P.n++; P.lags.push(lag); P.arr.push({ t: now - P.t0, lag });
+    if (P.last) P.maxGap = Math.max(P.maxGap, now - P.last);
+    P.last = now;
+    const box = $('txt' + K), caret = box.querySelector('.caret');
+    const w = document.createElement('span');
+    w.className = 'w' + (lag > 1000 ? ' vslow' : lag > 150 ? ' slow' : '');
+    w.textContent = word || '·';
+    box.insertBefore(w, caret);
+    box.scrollTop = box.scrollHeight;
+    $('n' + K).textContent = P.n; $('lag' + K).textContent = fmtMs(lag);
+    $('p90' + K).textContent = fmtMs(pctl(P.lags, 90)); $('gap' + K).textContent = fmtMs(P.maxGap);
+  };
+  const end = () => { es.close(); P.live = false; const c = box => box && box.querySelector('.caret'); const x = c($('txt' + K)); if (x) x.remove(); };
+  es.addEventListener('done', end);
+  es.onerror = end; // never let EventSource reconnect: it would replay the stream from the start
+  P.es = es;
+}
+function drawStrips() {
+  for (const d of DESIGNS) {
+    const P = panes[d], c = $('strip' + D[d].k), dpr = devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
+    if (c.width !== W * dpr) { c.width = W * dpr; c.height = H * dpr; }
+    const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    g.fillStyle = css('--surface-2'); g.fillRect(0, 0, W, H);
+    const total = Math.max(liveSpan, ...P.arr.map(a => a.t + 300));
+    for (const a of P.arr) {
+      const x = 8 + (W - 16) * a.t / total;
+      g.fillStyle = a.lag > 1000 ? css('--crit') : a.lag > 150 ? css('--warn') : css(D[d].c);
+      g.fillRect(x - 1, 6, 2, H - 12);
+    }
+  }
+  requestAnimationFrame(drawStrips);
+}
+let liveSpan = 10000;
+requestAnimationFrame(drawStrips);
+
+function renderLive() {
+  const run = st.run;
+  for (const d of DESIGNS) {
+    const P = panes[d], K = D[d].k, pill = $('pill' + K);
+    const isCur = st.running && st.current_design === d;
+    $('pane' + K).classList.toggle('on', isCur);
+    if (isCur && run && ['connecting', 'streaming'].includes(run.phase)) {
+      const key = st.sweep_id + ':' + st.current + ':' + d + ':' + st.current_runtime;
+      if (P.key !== key) { watch(d, run, key); P.rt = st.current_runtime; }
+      pill.innerHTML = `<span class="dot live"></span> live · ${RT[st.current_runtime || 'python'].name} · ${st.current.toLocaleString()} clients`;
+    } else if (isCur) {
+      pill.innerHTML = `<span class="dot live"></span> ${run ? run.phase : 'preparing'} · ${RT[st.current_runtime || 'python'].name} · ${st.current.toLocaleString()} clients`;
+    } else if (P.clients) {
+      pill.innerHTML = `<span class="dot"></span> last run · ${RT[P.rt || 'python'].name} · ${P.clients.toLocaleString()} clients`;
+    } else {
+      pill.innerHTML = '<span class="dot"></span> waiting';
+      if (!$('txt' + K).textContent && !$('txt' + K).querySelector('.idle')) $('txt' + K).innerHTML = '<span class="idle">Starts when a sweep runs this design.</span>';
+    }
+  }
+  $('mRun').textContent = st.running && st.current ? `${D[st.current_design].name} · ${RT[st.current_runtime || 'python'].name} · ${st.current.toLocaleString()}` : '–';
+  const tl = st.live || [], last = tl[tl.length - 1];
+  if (st.running && last) {
+    $('mAct').textContent = fmtN(last.active); $('mTps').textContent = fmtN(last.msgs_per_s);
+    $('mConn').textContent = last.redis_clients; $('mVcpu').textContent = Math.round(last.redis_cpu_pct) + '%';
+    $('mScpu').textContent = Math.round(last.server_cpu_pct) + '%'; $('mLag').textContent = fmtMs(last.loop_lag_max);
+  }
+}
+
+/* ---------- results ---------- */
+let sweeps = [], charts = {}, shownSig = '';
+const view = { pct: 'p90', jank: 'clumped', res: 'vcpu', cmp: 'p90' };
+const sel = $('sweepSel');
+sel.onchange = () => renderResults(true);
+
+async function loadSweeps() {
+  sweeps = await (await fetch('/api/sweeps')).json();
+  const cur = sel.value;
+  sel.innerHTML = sweeps.map(s => `<option value="${s.id}">${s.id} · ${s.rate} tok/s · ${(s.designs || ['pool']).map(d => D[d].k).join('+')} · ${(s.runtimes || ['python']).map(r => RT[r].name).join(' vs ')}${s.wakeup ? ' · A wake-up' : ''}${(s.designs || []).includes('pubsub') ? (s.b_unbatched ? ' · B unbatched' : ' · B batched') : ''}${(s.designs || []).includes('nats') ? ({single: ' · C shared stream', grouped: ' · C stream per 100 keys'}[s.c_stream] || ' · C stream per key') : ''}</option>`).join('');
+  if (cur && sweeps.some(s => s.id === cur)) sel.value = cur;
+  renderResults(false);
+}
+
+const seg = (name, opts) => `<div class="seg" data-seg="${name}">${opts.map(([v, l]) => `<button data-v="${v}" class="${view[name] === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+
+function renderResults(force) {
+  const s = sweeps.find(x => x.id === sel.value) || sweeps[0];
+  const body = $('resultsBody');
+  if (!s || !s.runs.length) { body.innerHTML = '<div class="card empty">' + (s ? 'This sweep has no finished runs yet.' : 'No sweeps yet. Run one above.') + '</div>'; shownSig = ''; return; }
+  const sig = s.id + ':' + s.runs.length + ':' + JSON.stringify(view);
+  if (!force && sig === shownSig) return;
+  shownSig = sig;
+  $('sweepMeta').textContent = `${s.rate} tokens/s per stream · ${s.tokens} tokens per answer${s.wakeup ? ' · A with wake-up fix' : ''}${(s.designs || []).includes('pubsub') ? (s.b_unbatched ? ' · B unbatched: one XREAD round trip per notification' : ' · B batched: pending sessions read in pipelined batches') : ''}${(s.designs || []).includes('nats') ? ({single: ' · C: one shared stream TOK for tok.>', grouped: ' · C: one stream TOK_G<g> and one consumer per 100 sessions'}[s.c_stream] || ' · C: one stream per session') : ''}`;
+  const R = s.runs, counts = [...new Set(R.map(r => r.sessions))].sort((a, b) => a - b);
+  // a "variant" is one design on one runtime: same hue per design, Python = solid/circle, Bun = dashed/diamond
+  const designs = DESIGNS.flatMap(d => RUNTIMES.map(rt => ({ d, rt }))).filter(v => R.some(r => r.design === v.d && rtOf(r) === v.rt));
+  const multiRt = new Set(designs.map(v => v.rt)).size > 1;
+  const get = (v, n) => R.find(r => r.design === v.d && rtOf(r) === v.rt && r.sessions === n);
+  const maxN = counts[counts.length - 1];
+  const tilePair = (fn, fmt) => `<div class="pair">${designs.map(v => { const r = get(v, maxN); return `<div><span class="sw ${D[v.d].k}"></span>${multiRt ? `<span class="rt">${RT[v.rt].name}</span>` : ''}<span class="big">${r ? fmt(fn(r)) : '–'}</span></div>`; }).join('')}</div>`;
+  const lost = R.reduce((a, r) => a + r.loss.missing, 0);
+  body.innerHTML = `
+    <div class="tiles">
+      <div class="card tile"><div class="k">p90 latency at ${maxN.toLocaleString()} clients</div>${tilePair(r => r.latency_ms.p90, fmtMs)}<div class="s">XADD → word shown in the browser</div></div>
+      <div class="card tile"><div class="k">tokens arriving in clumps at ${maxN.toLocaleString()}</div>${tilePair(r => r.jank.pct_tokens_bursted_lt_2ms, v => v.toFixed(0) + '%')}<div class="s">&lt; 2 ms after the previous word</div></div>
+      <div class="card tile"><div class="k">broker CPU at ${maxN.toLocaleString()} clients</div>${tilePair(r => r.redis.cpu_pct_avg, v => Math.round(v) + '%')}<div class="s">Valkey for A/B, NATS for C · % of one core</div></div>
+      <div class="card tile"><div class="k">tokens lost, all runs</div><div class="pair"><div><span class="big">${lost}</span></div></div><div class="s">of ${R.reduce((a, r) => a + r.loss.expected_tokens, 0).toLocaleString()} sent</div></div>
+    </div>
+    <div class="grid2">
+      <div class="card chart-card"><div class="hd"><div><h3>Delivery latency vs client count</h3><p>XADD → word shown in the browser. Log scale.</p></div>${seg('pct', [['p50', 'p50'], ['p75', 'p75'], ['p90', 'p90'], ['p95', 'p95'], ['p99', 'p99']])}</div><div class="chart-box"><canvas id="cLat"></canvas></div></div>
+      <div class="card chart-card"><div class="hd"><div><h3>Jank vs client count</h3><p>Share of words that arrived clumped together or late.</p></div>${seg('jank', [['clumped', '< 2 ms gap'], ['late50', '> 50 ms late'], ['late250', '> 250 ms late']])}</div><div class="chart-box"><canvas id="cJank"></canvas></div></div>
+    </div>
+    <div class="grid2" style="margin-top:16px">
+      <div class="card chart-card"><div class="hd"><div><h3>Resources vs client count</h3><p>Average while streaming. Broker = Valkey for A/B, NATS for C; CPU as % of one core.</p></div>${seg('res', [['vcpu', 'broker CPU'], ['scpu', 'app CPU'], ['conns', 'broker conns']])}</div><div class="chart-box"><canvas id="cRes"></canvas></div></div>
+      <div class="card chart-card"><div class="hd"><div><h3>One session's rhythm at each client count</h3><p>First 5 s of session #0: when each word was published and when it arrived through each design.</p></div></div><div id="strips"></div></div>
+    </div>
+    ${multiRt ? `<div class="card chart-card" style="margin-top:16px"><div class="hd"><div><h3>Python vs Bun, design by design</h3><p>Same design, same load and broker; only the app server's runtime changes.</p>
+      <div class="cmp-key"><span><i style="background:var(--ink-2)"></i>Python · FastAPI</span><span><i style="border:2px solid var(--ink-2)"></i>Bun · TypeScript</span></div></div>
+      ${seg('cmp', [['p50', 'p50'], ['p90', 'p90'], ['p99', 'p99'], ['clumped', 'clumped'], ['scpu', 'app CPU']])}</div>
+      <div class="cmp-grid">${DESIGNS.filter(d => designs.some(v => v.d === d && v.rt === 'python') && designs.some(v => v.d === d && v.rt === 'bun')).map(d => `<div><h4><span class="sw ${D[d].k}"></span>${D[d].name}</h4><div class="chart-box"><canvas id="cmp${D[d].k}"></canvas></div><div class="cmp-x" id="cmpx${D[d].k}"></div></div>`).join('')}</div></div>` : ''}
+    <div class="card" style="margin-top:16px"><div class="table-wrap"><table id="tbl"></table></div><div class="hint">Producer lag p99 is how far the simulated LLM fell behind its own schedule. When it's high, the broker was pushing back on publishers, so tokens were published late and the latency figures look better than the user's real experience.</div></div>`;
+  body.querySelectorAll('.seg').forEach(g => g.onclick = e => { const v = e.target.dataset.v; if (v) { view[g.dataset.seg] = v; renderResults(true); } });
+
+  Object.values(charts).forEach(c => c.destroy()); charts = {};
+  Chart.defaults.animation = false;
+  Chart.defaults.font.family = '"IBM Plex Sans", system-ui'; Chart.defaults.color = css('--ink-2');
+  const grid = { color: css('--line') }, ink3 = css('--ink-3'), labels = counts.map(n => n.toLocaleString());
+  const opts = (yTitle, y, tip) => ({
+    responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, boxHeight: 12, usePointStyle: true, pointStyleWidth: 14 } }, tooltip: { callbacks: { label: tip } } },
+    scales: { x: { title: { display: true, text: 'concurrent clients', color: ink3 }, grid: { display: false } },
+      y: { title: { display: true, text: yTitle, color: ink3 }, grid, border: { display: false }, ...y } }
+  });
+  const series = fn => designs.map(v => ({ label: multiRt ? vLabel(v) : D[v.d].name, data: counts.map(n => { const r = get(v, n); return r ? fn(r) : null; }),
+    borderColor: css(D[v.d].c), backgroundColor: v.rt === 'bun' ? css('--surface') : css(D[v.d].c), borderDash: RT[v.rt].dash,
+    pointStyle: RT[v.rt].point, borderWidth: 2, pointRadius: v.rt === 'bun' ? 5 : 4, pointHoverRadius: 7, pointBorderWidth: 2, spanGaps: true }));
+  charts.lat = new Chart($('cLat'), { type: 'line', data: { labels, datasets: series(r => Math.max(0.1, r.latency_ms[view.pct])) },
+    options: opts(view.pct + ' latency', { type: 'logarithmic', ticks: { callback: v => [0.1, 1, 10, 100, 1000, 10000, 100000].includes(v) ? fmtMs(v) : '' } }, c => `${c.dataset.label}: ${fmtMs(c.raw)}`) });
+  const jk = { clumped: r => r.jank.pct_tokens_bursted_lt_2ms, late50: r => r.jank.pct_tokens_delayed_gt_50ms, late250: r => r.jank.pct_tokens_delayed_gt_250ms }[view.jank];
+  charts.jank = new Chart($('cJank'), { type: 'line', data: { labels, datasets: series(jk) },
+    options: opts('% of words', { min: 0, max: 100, ticks: { callback: v => v + '%' } }, c => `${c.dataset.label}: ${c.raw.toFixed(1)}%`) });
+  const rs = { vcpu: [r => r.redis.cpu_pct_avg, 'broker CPU %', true], scpu: [r => r.server.cpu_pct_avg, 'app CPU %', true], conns: [r => r.redis.max_connections, 'broker connections', false] }[view.res];
+  charts.res = new Chart($('cRes'), { type: 'line', data: { labels, datasets: series(rs[0]) },
+    options: opts(rs[1], rs[2] ? { min: 0, suggestedMax: 100, ticks: { callback: v => v + '%' } } : { min: 0 }, c => `${c.dataset.label}: ${Math.round(c.raw)}${rs[2] ? '%' : ''}`) });
+
+  if (multiRt) renderCmp(counts, get);
+  renderStrips(counts, designs, get);
+  renderTable(counts, designs, get);
+}
+
+// Python vs Bun: one small chart per design, bars per client count (Python filled, Bun outlined, same hue),
+// with the gap spelled out under each chart ("× lower" for latency, percentage points for shares).
+function renderCmp(counts, get) {
+  const m = view.cmp, isLat = m.startsWith('p');
+  const val = r => !r ? null : isLat ? Math.max(0.1, r.latency_ms[m]) : m === 'clumped' ? r.jank.pct_tokens_bursted_lt_2ms : r.server.cpu_pct_avg;
+  const fmt = v => v == null ? '–' : isLat ? fmtMs(v) : (v < 10 ? v.toFixed(1) : Math.round(v)) + '%';
+  const ink3 = css('--ink-3'), grid = { color: css('--line') };
+  for (const d of DESIGNS) {
+    const el = $('cmp' + D[d].k);
+    if (!el) continue;
+    const py = counts.map(n => val(get({ d, rt: 'python' }, n))), bn = counts.map(n => val(get({ d, rt: 'bun' }, n)));
+    const hue = css(D[d].c);
+    charts['cmp' + d] = new Chart(el, {
+      type: 'bar',
+      data: { labels: counts.map(n => n.toLocaleString()), datasets: [
+        { label: 'Python', data: py, backgroundColor: hue, borderColor: hue, borderWidth: 0, borderRadius: 4, borderSkipped: 'bottom' },
+        { label: 'Bun', data: bn, backgroundColor: css('--surface'), borderColor: hue, borderWidth: 2, borderRadius: 4, borderSkipped: 'bottom' }] },
+      options: { responsive: true, maintainAspectRatio: false, categoryPercentage: 0.7, barPercentage: 0.92,
+        interaction: { mode: 'index', intersect: false },
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => `${c.dataset.label}: ${fmt(c.raw)}` } } },
+        scales: { x: { title: { display: true, text: 'concurrent clients', color: ink3 }, grid: { display: false } },
+          y: isLat ? { type: 'logarithmic', grid, border: { display: false }, title: { display: true, text: m + ' latency', color: ink3 },
+                       ticks: { callback: v => [0.1, 1, 10, 100, 1000, 10000].includes(v) ? fmtMs(v) : '' } }
+                   : { min: 0, max: 100, grid, border: { display: false }, title: { display: true, text: m === 'clumped' ? '% of words clumped' : 'app CPU %', color: ink3 }, ticks: { callback: v => v + '%' } } } }
+    });
+    $('cmpx' + D[d].k).innerHTML = counts.map((n, i) => {
+      const a = py[i], b = bn[i];
+      if (a == null || b == null) return '';
+      let txt;
+      if (isLat) { const r = a / b; txt = r >= 1.05 ? `Bun <b>${r >= 10 ? Math.round(r) : r.toFixed(1)}×</b> lower` : r <= 0.95 ? `Bun <b>${(1 / r).toFixed(1)}×</b> higher` : 'about equal'; }
+      else { const dlt = b - a; txt = Math.abs(dlt) < 1 ? 'about equal' : `Bun <b>${dlt > 0 ? '+' : '−'}${Math.round(Math.abs(dlt))} pts</b>`; }
+      return `<span>${n.toLocaleString()}: ${txt}</span>`;
+    }).join('');
+  }
+}
+
+const isMultiRt = designs => new Set(designs.map(v => v.rt)).size > 1;
+
+function renderStrips(counts, designs, get) {
+  const multiRt = isMultiRt(designs);
+  const W = 560, left = 64, span = 5000, rowH = 13, gap = 3;
+  const rows = 1 + designs.length, block = rows * (rowH + gap) + 12;
+  const h = counts.length * block + 18;
+  const X = t => left + (W - left) * Math.min(t, span) / span;
+  let svg = `<svg class="strips-svg" viewBox="0 0 ${W} ${h}" width="100%" role="img" aria-label="Publish vs arrival ticks per client count and design">`;
+  counts.forEach((n, i) => {
+    const y0 = i * block + 4;
+    svg += `<text x="0" y="${y0 + 11}">${n.toLocaleString()}</text>`;
+    const ref = designs.map(v => get(v, n)).find(r => r && r.sample && r.sample.length);
+    svg += `<rect x="${left}" y="${y0}" width="${W - left}" height="${rowH}" fill="var(--surface-2)"/>`;
+    for (const [p] of (ref ? ref.sample : [])) if (p <= span) svg += `<rect x="${X(p) - 0.6}" y="${y0 + 2}" width="1.2" height="${rowH - 4}" fill="var(--ink-3)"/>`;
+    designs.forEach((v, j) => {
+      const d = v.d, y = y0 + (j + 1) * (rowH + gap), r = get(v, n);
+      if (multiRt) svg += `<text x="${left - 4}" y="${y + 10}" text-anchor="end">${D[d].k} ${v.rt === 'bun' ? 'bun' : 'py'}</text>`;
+      svg += `<rect x="${left}" y="${y}" width="${W - left}" height="${rowH}" fill="var(--surface-2)"/>`;
+      for (const [p, a] of (r && r.sample) || []) {
+        if (p > span || a > span) continue;
+        const lag = a - p, col = lag > 1000 ? 'var(--crit)' : lag > 150 ? 'var(--warn)' : `var(${D[d].c})`;
+        svg += `<rect x="${X(a) - 0.75}" y="${y + 1}" width="1.5" height="${rowH - 2}" fill="${col}"/>`;
+      }
+    });
+  });
+  svg += `<text x="${left}" y="${h - 2}">0 s</text><text x="${W}" y="${h - 2}" text-anchor="end">5 s</text></svg>`;
+  $('strips').innerHTML = svg + `<div class="legend-inline" style="margin-top:6px"><span><i style="background:var(--ink-3)"></i>published</span>${designs.filter(v => v.rt === designs.find(x => x.d === v.d).rt).map(v => `<span><i style="background:var(${D[v.d].c})"></i>${D[v.d].name}</span>`).join('')}${multiRt ? '<span>rows labelled py / bun by runtime</span>' : ''}<span><i style="background:var(--warn)"></i>&gt; 150 ms late</span><span><i style="background:var(--crit)"></i>&gt; 1 s late</span></div>`;
+}
+
+function renderTable(counts, designs, get) {
+  const multiRt = isMultiRt(designs);
+  const cls = (v, w, b) => v >= b ? 'num bad' : v >= w ? 'num warnc' : 'num';
+  let h = `<thead><tr><th rowspan="2">clients</th><th rowspan="2">design</th><th class="grp" colspan="6">delivery latency</th><th class="grp" colspan="3">extra gap between words</th><th class="grp" colspan="2">jank</th><th class="grp" colspan="3">resources</th><th class="grp" colspan="1" title="how far the simulated LLM fell behind its own schedule: backpressure from the broker">producer</th><th class="grp" colspan="2">correctness</th></tr>
+  <tr><th class="bl">p50</th><th>p75</th><th>p90</th><th>p95</th><th>p99</th><th>max</th><th class="bl">p75</th><th>p90</th><th>p99</th><th class="bl">clumped</th><th>&gt;50 ms</th><th class="bl">broker conns</th><th>broker CPU</th><th>app CPU</th><th class="bl">lag p99</th><th class="bl">lost</th><th>dupes</th></tr></thead><tbody>`;
+  for (const n of counts) designs.forEach((v, j) => {
+    const d = v.d, r = get(v, n); if (!r) return;
+    const L = r.latency_ms, G = r.jank.extra_gap_ms;
+    h += `<tr class="${j === 0 ? 'grpstart' : ''}"><td class="num">${j === 0 ? n.toLocaleString() : ''}</td><td><span class="sw ${D[d].k}"></span> ${D[d].k}${multiRt ? ` <span class="rt">${RT[v.rt].name}</span>` : ''}</td>` +
+      ['p50', 'p75', 'p90', 'p95', 'p99', 'max'].map((p, i) => `<td class="${cls(L[p], 150, 1000)}${i ? '' : ' bl'}">${fmtMs(L[p])}</td>`).join('') +
+      ['p75', 'p90', 'p99'].map((p, i) => `<td class="${cls(G[p], 50, 250)}${i ? '' : ' bl'}">${fmtMs(Math.max(0, G[p]))}</td>`).join('') +
+      `<td class="${cls(r.jank.pct_tokens_bursted_lt_2ms, 10, 50)} bl">${r.jank.pct_tokens_bursted_lt_2ms.toFixed(1)}%</td><td class="${cls(r.jank.pct_tokens_delayed_gt_50ms, 1, 10)}">${r.jank.pct_tokens_delayed_gt_50ms.toFixed(1)}%</td>` +
+      `<td class="num bl">${r.redis.max_connections}</td><td class="${cls(r.redis.cpu_pct_avg, 15, 50)}">${r.redis.cpu_pct_avg}%</td><td class="${cls(r.server.cpu_pct_avg, 70, 90)}">${r.server.cpu_pct_avg}%</td>` +
+      `<td class="${cls(r.confounds.publisher_sched_lag_ms_p99, 100, 1000)} bl">${fmtMs(r.confounds.publisher_sched_lag_ms_p99)}</td>` +
+      `<td class="${r.loss.missing ? 'num bad' : 'num'} bl">${r.loss.missing}</td><td class="num">${r.loss.duplicates}</td></tr>`;
+  });
+  $('tbl').innerHTML = h + '</tbody>';
+}
+
+/* ---------- design tabs ---------- */
+document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('on', x === b));
+  ['A', 'B', 'C'].forEach(k => $('design' + k).hidden = b.dataset.tab !== k);
+});
+
+/* ---------- polling ---------- */
+let wasRunning = false;
+async function poll() {
+  try {
+    st = await (await fetch('/api/state')).json();
+    $('vk').innerHTML = `<span class="dot ${st.valkey ? 'ok' : 'bad'}"></span> Valkey 9.0.3 · native ${st.valkey ? 'up' : 'down (starts with the sweep)'}`;
+    $('nt').innerHTML = `<span class="dot ${st.nats ? 'ok' : 'bad'}"></span> NATS 2.12.15 · native ${st.nats ? 'up' : 'down (starts with the sweep)'}`;
+    $('startBtn').disabled = st.running; $('stopBtn').disabled = !st.running;
+    $('err').textContent = st.error || '';
+    liveSpan = 1000 * (Number($('tokens').value) || 100) / (Number($('rate').value) || 10) + 1500;
+    renderSteps(); renderLive();
+    if (st.running && sel.value !== st.sweep_id) { await loadSweeps(); sel.value = st.sweep_id; renderResults(true); }
+    if (st.running !== wasRunning || st.running) { wasRunning = st.running; await loadSweeps(); }
+  } catch (e) { /* dashboard restarting */ }
+}
+setInterval(poll, 1000);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { shownSig = ''; renderResults(true); });
+poll(); loadSweeps();
+</script>
+</body>
+</html>

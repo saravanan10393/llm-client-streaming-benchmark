@@ -1,0 +1,9 @@
+{
+  "name": "bunserver",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "ioredis": "^6.0.0",
+    "nats": "2"
+  }
+}

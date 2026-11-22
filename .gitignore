@@ -1,0 +1,11 @@
+# benchmark output and broker data (each machine produces its own)
+results/
+# broker binaries and their downloads / build trees (start.sh recreates them)
+bin/
+.deps/
+# environments
+.venv/
+bunserver/node_modules/
+__pycache__/
+*.pyc
+.DS_Store
