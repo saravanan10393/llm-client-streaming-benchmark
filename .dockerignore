@@ -1,0 +1,12 @@
+.git
+.venv
+.deps
+.env
+.env.*
+**/.env
+**/.env.*
+**/node_modules
+**/__pycache__
+**/*.pyc
+results
+bin

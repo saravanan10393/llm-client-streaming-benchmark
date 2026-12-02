@@ -6,6 +6,7 @@ dependencies = [
   "fastapi>=0.115",
   "uvicorn[standard]>=0.32",
   "redis>=5.2",
+  "hiredis==3.5.0",
   "aiohttp>=3.10",
   "numpy>=2.0",
   "psutil>=6.0",

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import uuid
 from pathlib import Path
 
 import redis.asyncio as aioredis
@@ -31,7 +32,7 @@ NATS_PROCS = os.getenv("NATS_PROCS", "4")
 VALKEY_IO_THREADS = os.getenv("VALKEY_IO_THREADS", "1")  # single-threaded; run.py also sets it per run
 
 app = FastAPI()
-state = {"running": False, "stop": False, "sweep_id": None, "counts": [], "designs": [], "runtimes": [],
+state = {"running": False, "stop": False, "valkey": False, "nats": False, "sweep_id": None, "counts": [], "designs": [], "runtimes": [],
          "current": None, "current_design": None, "current_runtime": None, "error": None}
 RUNTIMES = ("python", "bun")
 
@@ -117,24 +118,28 @@ async def run_sweep(sweep_id: str, req: SweepReq):
     d.mkdir(parents=True, exist_ok=True)
     (d / "sweep.json").write_text(json.dumps({"id": sweep_id, "started": time.time(), **req.model_dump()}))
     try:
-        await ensure_valkey()
+        if any(d != "nats" for d in req.designs):
+            await ensure_valkey()
+            state["valkey"] = True
         if "nats" in req.designs:
             await ensure_nats()
+            state["nats"] = True
         for n, design, rt in [(n, d, rt) for n in req.counts for d in req.designs for rt in req.runtimes]:
             if state["stop"]:
                 break
             state.update(current=n, current_design=design, current_runtime=rt)
             name = run_dir(design, rt, n)
-            args = [sys.executable, "run.py", "--name", f"sweeps/{sweep_id}/{name}", "--sessions", str(n),
+            args = [sys.executable, "run.py", "--dedicated-local-broker", "--name", f"sweeps/{sweep_id}/{name}", "--sessions", str(n),
                     "--design", design, "--runtime", rt, "--redis-url", REDIS_URL, "--nats-url", NATS_URL,
                     "--nats-monitor", NATS_MONITOR,
                     "--rate", str(req.rate), "--tokens", str(req.tokens),
+                    "--valkey-io-threads", VALKEY_IO_THREADS,
                     "--clients-procs", str(min(6, max(1, n // 400))), "--pub-procs", str(min(3, max(1, n // 1500)))]
             args += ["--wakeup"] if req.wakeup else []
             args += ["--pubsub-unbatched"] if req.b_unbatched else []
             args += ["--nats-stream", req.c_stream if req.c_stream in ("single", "per_key", "grouped") else "grouped"]
             args += ["--coalesce"] if req.coalesce else []
-            args += ["--behavior", req.behavior if req.behavior in ("normal", "late", "reload", "overlap") else "normal"]
+            args += ["--behavior", req.behavior if req.behavior in ("normal", "late", "post_done", "reload", "overlap") else "normal"]
             with open(d / f"{name}.log", "w") as log:
                 proc = await asyncio.create_subprocess_exec(*args, cwd=HERE, stdout=log, stderr=subprocess.STDOUT,
                                                             start_new_session=True)
@@ -165,7 +170,7 @@ async def start(req: SweepReq):
     req.runtimes = [r for r in RUNTIMES if r in req.runtimes]
     if not req.runtimes:
         raise HTTPException(400, "pick at least one runtime")
-    sweep_id = time.strftime("%Y%m%d-%H%M%S")
+    sweep_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
     state.update(running=True, stop=False, sweep_id=sweep_id, counts=counts, designs=req.designs,
                  runtimes=req.runtimes, current=None, current_design=None, current_runtime=None, error=None)
     asyncio.create_task(run_sweep(sweep_id, req))
@@ -192,7 +197,10 @@ def read_json(p: Path):
 
 @app.get("/api/state")
 async def get_state():
-    out = dict(state, valkey=await valkey_ok(), nats=nats_ok())
+    # The status dashboard must not open extra broker connections during a measurement.
+    if not state["running"]:
+        state.update(valkey=await valkey_ok(), nats=nats_ok())
+    out = dict(state)
     if state["running"] and state["current"]:
         rd = SWEEPS / state["sweep_id"] / run_dir(state["current_design"], state["current_runtime"], state["current"])
         out["run"] = read_json(rd / "status.json")
@@ -207,6 +215,10 @@ def summarize(r: dict) -> dict:
                                                                      "runtime": r["args"].get("runtime", "python"),
                                                                      "resilience": r.get("resilience"),
                                                                      "behavior": r.get("behavior", "normal"),
+                                                                     "valid": r.get("valid"),
+                                                                     "latency_comparable": r.get("latency_comparable"),
+                                                                     "scheduled_to_delivery_ms": r.get("scheduled_to_delivery_ms"),
+                                                                     "manifest_id": r.get("manifest_id"),
                                                                      "broker_threads": r.get("broker_threads")}
 
 
