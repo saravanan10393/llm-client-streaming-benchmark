@@ -88,6 +88,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .pane-txt { height: 210px; overflow-y: auto; padding: 14px 16px; font-size: 16.5px; line-height: 1.7; }
 .pane-txt .w { animation: fadein .25s ease-out; border-radius: 3px; }
 .pane-txt .w.slow { background: var(--warn-bg); } .pane-txt .w.vslow { background: var(--crit-bg); }
+.demo-status { margin: 0; padding: 4px 12px; min-height: 1.65em; }
 .pane-txt .caret { display: inline-block; width: 8px; height: 1.1em; vertical-align: text-bottom; background: var(--ink-3); animation: pulse 1s infinite; }
 .pane-txt .idle { color: var(--ink-3); font-size: 14px; }
 @keyframes fadein { from { opacity: 0; } }
@@ -209,7 +210,7 @@ select { font: 14px "IBM Plex Sans", sans-serif; padding: 6px 8px; border-radius
         </div>
       </div>
       <div class="field"><span class="lbl">Options</span>
-        <div class="checks"><label class="check"><input type="checkbox" id="wakeup">A: wake-up stream fix</label><label class="check"><input type="checkbox" id="bUnbatched">B: unbatched (1 read per notification)</label><label class="check">C layout <select id="cStream"><option value="grouped">one stream + consumer per 100 keys</option><option value="per_key">one stream per key</option><option value="single">one shared stream</option></select></label><label class="check" title="What every client does in this sweep. Every session's page is checked: each token once, in order, then done.">Clients <select id="behavior"><option value="normal">normal: connect, read to the end</option><option value="late">late join: connect mid-answer, no id</option><option value="post_done">late join: after completion, no id</option><option value="reload">reload: reconnect with last id</option><option value="overlap">reload, old connection still open</option></select></label></div>
+        <div class="checks"><label class="check"><input type="checkbox" id="browserDemo" checked>Live demo: 1 extra browser client</label><label class="check"><input type="checkbox" id="wakeup">A: wake-up stream fix</label><label class="check"><input type="checkbox" id="bUnbatched">B: unbatched (1 read per notification)</label><label class="check">C layout <select id="cStream"><option value="grouped">one stream + consumer per 100 keys</option><option value="per_key">one stream per key</option><option value="single">one shared stream</option></select></label><label class="check" title="What every client does in this sweep. Every session's page is checked: each token once, in order, then done.">Clients <select id="behavior"><option value="normal">normal: connect, read to the end</option><option value="late">late join: connect mid-answer, no id</option><option value="post_done">late join: after completion, no id</option><option value="reload">reload: reconnect with last id</option><option value="overlap">reload, old connection still open</option></select></label></div>
       </div>
       <button class="primary" id="startBtn">Start sweep</button>
       <button class="ghost" id="stopBtn" disabled>Stop</button>
@@ -217,7 +218,7 @@ select { font: 14px "IBM Plex Sans", sans-serif; padding: 6px 8px; border-radius
     <div class="hint" id="profileHint"></div>
     <div class="steps" id="steps"></div>
     <div class="err" id="err"></div>
-    <div class="hint">Cells run one at a time with the same seeded load. Live metrics do not add an SSE client. This is a same-host benchmark, not a multi-host SLA.</div>
+    <div class="hint">Cells run one at a time with the same seeded load. The live demo adds one browser connection to the active case. It is excluded from client counts and latency samples, but its work uses the same server. Uncheck it for a demo-free run. This is a same-host benchmark, not a multi-host SLA.</div>
   </div>
 </section>
 
@@ -228,6 +229,7 @@ select { font: 14px "IBM Plex Sans", sans-serif; padding: 6px 8px; border-radius
       <div class="pane-h"><span class="sw A"></span><span class="t">A · Consumer pool</span><span class="pill" id="pillA"><span class="dot"></span> waiting</span>
         <span class="d">50 workers × <code>XREAD BLOCK 5000</code> over 100 keys each</span></div>
       <div class="pane-txt" id="txtA"></div>
+      <div class="hint demo-status" id="demoA" role="status"></div>
       <canvas id="stripA"></canvas>
       <div class="pane-stats"><div><div class="k">tokens</div><div class="v" id="nA">0</div></div><div><div class="k">lag now</div><div class="v" id="lagA">–</div></div><div><div class="k">lag p90</div><div class="v" id="p90A">–</div></div><div><div class="k">longest gap</div><div class="v" id="gapA">–</div></div></div>
     </div>
@@ -235,6 +237,7 @@ select { font: 14px "IBM Plex Sans", sans-serif; padding: 6px 8px; border-radius
       <div class="pane-h"><span class="sw B"></span><span class="t">B · Pub/Sub notify + single-key XREAD</span><span class="pill" id="pillB"><span class="dot"></span> waiting</span>
         <span class="d"><code>PUBLISH n:&lt;sid&gt;</code> → <code>XREAD STREAMS tok:&lt;sid&gt; last_id</code>, pipelined in batches</span></div>
       <div class="pane-txt" id="txtB"></div>
+      <div class="hint demo-status" id="demoB" role="status"></div>
       <canvas id="stripB"></canvas>
       <div class="pane-stats"><div><div class="k">tokens</div><div class="v" id="nB">0</div></div><div><div class="k">lag now</div><div class="v" id="lagB">–</div></div><div><div class="k">lag p90</div><div class="v" id="p90B">–</div></div><div><div class="k">longest gap</div><div class="v" id="gapB">–</div></div></div>
     </div>
@@ -242,18 +245,19 @@ select { font: 14px "IBM Plex Sans", sans-serif; padding: 6px 8px; border-radius
       <div class="pane-h"><span class="sw C"></span><span class="t">C · NATS JetStream</span><span class="pill" id="pillC"><span class="dot"></span> waiting</span>
         <span class="d">one stream <code>TOK_G&lt;g&gt;</code> + one ordered consumer per 100 sessions</span></div>
       <div class="pane-txt" id="txtC"></div>
+      <div class="hint demo-status" id="demoC" role="status"></div>
       <canvas id="stripC"></canvas>
       <div class="pane-stats"><div><div class="k">tokens</div><div class="v" id="nC">0</div></div><div><div class="k">lag now</div><div class="v" id="lagC">–</div></div><div><div class="k">lag p90</div><div class="v" id="p90C">–</div></div><div><div class="k">longest gap</div><div class="v" id="gapC">–</div></div></div>
     </div>
   </div>
   <div class="legend-inline" style="margin-top:10px">
-    <span>Strip under each pane: one tick per word, positioned by when it arrived, across the whole answer.</span>
+    <span>Strip under each pane: one tick per word as it reaches the browser. Lag is publisher dispatch to browser receipt.</span>
     <span><i style="background:var(--warn-bg);border:1px solid var(--warn)"></i>word &gt; 150 ms late</span>
     <span><i style="background:var(--crit-bg);border:1px solid var(--crit)"></i>word &gt; 1 s late</span>
   </div>
   <div class="sysrow">
     <div><div class="k">now running</div><div class="v" id="mRun" style="font-size:14px">–</div></div>
-    <div><div class="k">connected clients</div><div class="v" id="mAct">–</div></div>
+    <div><div class="k">measured clients</div><div class="v" id="mAct">–</div></div>
     <div><div class="k">tokens / s</div><div class="v" id="mTps">–</div></div>
     <div><div class="k">broker conns</div><div class="v" id="mConn">–</div></div>
     <div><div class="k">broker CPU</div><div class="v" id="mVcpu">–</div></div>
@@ -503,7 +507,7 @@ $('startBtn').onclick = async () => {
   submitting = true; $('startBtn').disabled = true;
   try {
     await action('/api/sweep', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ profile: chosenProfile, replicas, counts, designs, runtimes, rate, tokens, wakeup: $('wakeup').checked, b_unbatched: $('bUnbatched').checked, c_stream: $('cStream').value, behavior: $('behavior').value }) });
+      body: JSON.stringify({ profile: chosenProfile, replicas, counts, designs, runtimes, rate, tokens, wakeup: $('wakeup').checked, b_unbatched: $('bUnbatched').checked, c_stream: $('cStream').value, behavior: $('behavior').value, browser_demo: $('browserDemo').checked }) });
     await poll();
   } catch (e) { actionError = e.message; $('err').textContent = actionError; }
   finally { submitting = false; $('startBtn').disabled = !!st.running; }
@@ -533,12 +537,12 @@ function renderSteps() {
 
 /* ---------- live panes ---------- */
 const panes = { pool: mkPane(), pubsub: mkPane(), nats: mkPane() };
-function mkPane() { return { key: null, es: null, n: 0, lags: [], arr: [], last: null, maxGap: 0, t0: null, clients: null, live: false }; }
+function mkPane() { return { key: null, es: null, n: 0, lags: [], arr: [], last: null, maxGap: 0, t0: null, clients: null, outcome: null }; }
 function resetPane(d, clients) {
   const P = panes[d], K = D[d].k;
   if (P.es) P.es.close();
   Object.assign(P, mkPane(), { clients, rt: P.rt });
-  $('txt' + K).innerHTML = '<span class="caret"></span>';
+  $('txt' + K).textContent = '';
   $('n' + K).textContent = '0';
   ['lag', 'p90', 'gap'].forEach(i => $(i + K).textContent = '–');
 }
@@ -560,28 +564,83 @@ function drawStrips() {
 let liveSpan = 10000;
 requestAnimationFrame(drawStrips);
 
+function stopDemo(P) {
+  P.es?.close();
+  P.es = null;
+}
+function openDemo(d, url) {
+  const P = panes[d], K = D[d].k, box = $('txt' + K);
+  const es = P.es = new EventSource(url);
+  const cursor = document.createElement('span');
+  cursor.className = 'caret';
+  box.replaceChildren(cursor);
+  P.t0 = performance.now();
+  P.outcome = 'connecting';
+  es.onopen = () => { P.outcome = 'live browser'; };
+  function finish(outcome) {
+    if (P.es !== es) return;
+    stopDemo(P);
+    P.outcome = outcome;
+    cursor.remove();
+    if (!P.n) box.textContent = outcome;
+  }
+  es.onmessage = event => {
+    if (P.es !== es) return;
+    const m = /^(\d+)\|(\d+)\|\d+\|([\s\S]*)$/.exec(event.data);
+    if (!m || Number(m[1]) !== P.n) return finish('Demo received an unexpected token');
+    const now = performance.now();
+    const lag = Math.max(0, Number(BigInt(Date.now()) * 1000000n - BigInt(m[2])) / 1e6);
+    P.lags.push(lag);
+    P.arr.push({ t: now - P.t0, lag });
+    if (P.last !== null) P.maxGap = Math.max(P.maxGap, now - P.last);
+    P.last = now;
+    P.n += 1;
+    cursor.before(document.createTextNode(m[3]));
+    box.scrollTop = box.scrollHeight;
+    const sorted = [...P.lags].sort((a, b) => a - b);
+    $('n' + K).textContent = P.n;
+    $('lag' + K).textContent = fmtMs(lag);
+    $('p90' + K).textContent = fmtMs(sorted[Math.ceil(sorted.length * .9) - 1]);
+    $('gap' + K).textContent = P.n > 1 ? fmtMs(P.maxGap) : '–';
+  };
+  es.addEventListener('done', event => finish(Number(event.data) === P.n ? 'demo complete' : 'Demo ended with missing tokens'));
+  es.addEventListener('reset', () => finish('Demo history no longer available'));
+  // One slot per case, not a reconnecting benchmark client.
+  es.onerror = () => finish(P.n ? 'Demo connection ended early' : 'Demo unavailable: use one dashboard tab and start a fresh case');
+}
+
 function renderLive() {
   const run = st.run;
   for (const d of DESIGNS) {
     const P = panes[d], K = D[d].k, pill = $('pill' + K);
     const isCur = st.running && st.current_design === d;
     $('pane' + K).classList.toggle('on', isCur);
-    if (isCur && run && ['connecting', 'streaming'].includes(run.phase)) {
-      const key = st.sweep_id + ':' + st.current + ':' + d + ':' + st.current_runtime;
-      if (P.key !== key) {
-        resetPane(d, st.current);
-        P.key = key; P.rt = st.current_runtime;
-        $('txt' + K).textContent = 'No extra SSE observer during measurement. See the sampled session in Results.';
-      }
-      pill.innerHTML = `<span class="dot live"></span> live · ${RT[st.current_runtime || 'python'].name} · ${st.current.toLocaleString()} clients`;
-    } else if (isCur) {
-      pill.innerHTML = `<span class="dot live"></span> ${run ? run.phase : 'preparing'} · ${RT[st.current_runtime || 'python'].name} · ${st.current.toLocaleString()} clients`;
+    const key = isCur ? [st.sweep_id, st.current, d, st.current_runtime].join(':') : null;
+    if (isCur && P.key !== key) {
+      resetPane(d, st.current);
+      P.key = key;
+      P.rt = st.current_runtime;
+      if (!st.browser_demo) $('txt' + K).textContent = 'Live demo is off for this sweep. See the sampled client in Results.';
+    }
+    if (isCur && run?.demo_url && !P.outcome && !st.stop) openDemo(d, run.demo_url);
+    if (P.es && (!isCur || st.stop)) {
+      stopDemo(P);
+      P.outcome = 'demo ended';
+      $('txt' + K).querySelector('.caret')?.remove();
+    }
+    const label = P.clients ? `${RT[P.rt || 'python'].name} · ${P.clients.toLocaleString()} measured` : '';
+    if (isCur) {
+      pill.innerHTML = `<span class="dot live"></span> ${run?.phase || 'preparing'} · ${label}`;
     } else if (P.clients) {
-      pill.innerHTML = `<span class="dot"></span> last run · ${RT[P.rt || 'python'].name} · ${P.clients.toLocaleString()} clients`;
+      pill.innerHTML = `<span class="dot"></span> last run · ${label}`;
     } else {
       pill.innerHTML = '<span class="dot"></span> waiting';
       if (!$('txt' + K).textContent && !$('txt' + K).querySelector('.idle')) $('txt' + K).innerHTML = '<span class="idle">Starts when a sweep runs this design.</span>';
     }
+    const status = $('demo' + K);
+    status.textContent = P.outcome === 'connecting' ? 'Connecting 1 extra browser client…' :
+      P.outcome === 'live browser' ? 'Live · 1 extra browser client' :
+      P.outcome === 'demo complete' ? 'Complete · 1 extra browser client' : P.outcome || '';
   }
   $('mRun').textContent = st.running && st.current ? `${D[st.current_design].name} · ${RT[st.current_runtime || 'python'].name} · ${st.current.toLocaleString()}` : '–';
   const tl = st.live || [], last = tl[tl.length - 1];
@@ -790,7 +849,7 @@ function resourceValues(r) {
 }
 function renderRunSummary(sweep, counts, designs, get) {
   const table = $('replicatedTbl');
-  table.innerHTML = '<thead><tr><th>clients</th><th>design/runtime</th><th>app connections by replica</th><th>scheduled p99</th><th>dispatch p99</th><th>offered / actual tok/s</th><th>app CPU (cores)</th><th>broker CPU (cores)</th><th>app peak MiB</th><th>broker peak MiB</th><th>total peak MiB</th><th>correctness</th></tr></thead><tbody></tbody>';
+  table.innerHTML = '<thead><tr><th>clients</th><th>design/runtime</th><th>measured connections by replica</th><th>scheduled p99</th><th>dispatch p99</th><th>offered / actual tok/s</th><th>app CPU (cores)</th><th>broker CPU (cores)</th><th>app peak MiB</th><th>broker peak MiB</th><th>total peak MiB</th><th>correctness</th></tr></thead><tbody></tbody>';
   const body = table.tBodies[0];
   const num = n => Number.isFinite(n) ? Math.round(n).toLocaleString() : '–';
   const fixed = n => Number.isFinite(n) ? n.toFixed(2) : '–';
@@ -813,7 +872,7 @@ function renderRunSummary(sweep, counts, designs, get) {
       design.textContent += ` · ${nodes}`;
       design.title = [topology.kind, topology.storage, Number.isInteger(topology.stream_replicas) && `R${topology.stream_replicas}`, topology.placement].filter(Boolean).join(' · ');
     }
-    cell(Array.isArray(observed) ? observed.map(num).join(' / ') : '–');
+    cell(Array.isArray(observed) ? observed.map(num).join(' / ') + (r.connection_check.browser_demo_opens ? ' + 1 demo' : '') : '–');
     cell(cmp ? fmtMs(r.scheduled_to_delivery_ms?.p99) : '–');
     cell(cmp ? fmtMs(r.latency_ms?.p99) : '–');
     cell(`${num(sweep.rate * n)} / ${num(r.publisher_tokens_per_second)}`);

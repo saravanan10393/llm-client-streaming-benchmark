@@ -809,6 +809,9 @@ else { const p = new Pool(); await p.start(); hub = p; }
 
 const sessions = { active: 0, opened: 0, closed: 0, max_qdepth: 0,
   slow_disconnects: 0, broker_disconnects: 0, rejected: 0, history_gaps: 0 };
+const DEMO_KEY = PRODUCTION || INTERNAL_KEY.length ? "" : env("SSE_DEMO_KEY", "");
+const DEMO_SID = env("SSE_DEMO_SID", "");
+const browserDemo = { active: 0, opened: 0 };
 let lagSamples: number[] = [];
 let lagMax = 0;
 (function lagMonitor() { // same 10 ms probe as server.py's lag_monitor
@@ -863,6 +866,12 @@ async function expectedAfter(sid: string, key: string, cursor: number | string):
 }
 async function stream(sid: string, req: Request, url: URL): Promise<Response> {
   if (!/^(?:0|[1-9][0-9]{0,14})$/.test(sid)) return new Response("invalid session id", { status: 400 });
+  const demo = url.searchParams.get("demo");
+  const demoUsed = () => new Response("the browser demo slot is already used", { status: 409 });
+  if (demo !== null) {
+    if (!DEMO_KEY || demo !== DEMO_KEY || sid !== DEMO_SID) return new Response(null, { status: 404 });
+    if (browserDemo.opened) return demoUsed();
+  }
   const cursor = resumeFrom(req, url);
   if (cursor === null) return new Response("invalid resume cursor", { status: 400 });
   const reject = (message: string) => {
@@ -874,6 +883,7 @@ async function stream(sid: string, req: Request, url: URL): Promise<Response> {
   let expected: number | null;
   try { expected = await expectedAfter(sid, key, cursor); }
   catch { return reject("resume check unavailable"); }
+  if (demo !== null && browserDemo.opened) return demoUsed();
   if (expected === null) return new Response("resume cursor is not retained for this session", { status: 409 });
   if (sessions.active >= ACTIVE_MAX) return reject("SSE capacity reached");
   const q = new Queue();
@@ -882,6 +892,7 @@ async function stream(sid: string, req: Request, url: URL): Promise<Response> {
   catch (e) { if (e instanceof CapacityError) return reject(e.message); throw e; }
   sessions.active++;
   sessions.opened++;
+  if (demo !== null) browserDemo.active = browserDemo.opened = 1;
   let closed = false;
   let sentHeaders = false;
   const close = () => {
@@ -892,6 +903,7 @@ async function stream(sid: string, req: Request, url: URL): Promise<Response> {
     hub.remove(key, conn);
     sessions.active--;
     sessions.closed++;
+    if (demo !== null) browserDemo.active = 0;
   };
   req.signal.addEventListener("abort", close, { once: true });
   if (req.signal.aborted) close();
@@ -936,6 +948,7 @@ function stats(): Response {
     design: DESIGN,
     runtime: "bun",
     sessions: { ...sessions },
+    browser_demo: { ...browserDemo },
     ...hub.stats(),
     loop_lag_ms: { p50: s[Math.floor(s.length / 2)], p99: s[Math.floor(s.length * 0.99)], max: lagMax },
     config: { design: DESIGN, workers: NUM_WORKERS, per_worker: STREAMS_PER_WORKER, block_ms: BLOCK_MS,

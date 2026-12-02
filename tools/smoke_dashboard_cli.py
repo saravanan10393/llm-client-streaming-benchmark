@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import time
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +38,31 @@ def eventually(check, process, seconds):
     raise TimeoutError("dashboard state did not reach the expected condition")
 
 
+def check_demo(url, tokens):
+    with urlopen(url, timeout=20) as stream:
+        assert stream.headers.get_content_type() == "text/event-stream"
+        assert stream.readline() == b": connected\n"
+        try:
+            with urlopen(url, timeout=5):
+                raise AssertionError("a second demo connection was accepted")
+        except HTTPError as e:
+            assert e.code == 409, e.code
+        received = []
+        first_at = None
+        done = False
+        for line in stream:
+            if line.startswith(b"event: done"):
+                assert stream.readline() == f"data: {tokens}\n".encode()
+                done = True
+                break
+            if line.startswith(b"data: "):
+                if first_at is None:
+                    first_at = time.monotonic()
+                received.append(int(line[6:].split(b"|", 1)[0]))
+        assert done and received == list(range(tokens)), received
+        assert time.monotonic() - first_at >= 0.4, "demo did not arrive incrementally"
+
+
 def main():
     with tempfile.TemporaryFile() as log:
         process = subprocess.Popen(
@@ -48,15 +73,27 @@ def main():
         try:
             initial = eventually(lambda: (s if (s := call("/api/state")).get("sweep_id") else None), process, 240)
             assert initial["counts"] == [2500, 5000] and initial["profile"] == "replicated", initial
-            assert len(initial["designs"]) == 3 and len(initial["runtimes"]) == 2, initial
+            assert len(initial["designs"]) == 3 and len(initial["runtimes"]) == 2 and initial["browser_demo"], initial
             assert "Replicated" in call("/")
             call("/api/stop", {})
             eventually(lambda: not call("/api/state")["running"], process, 60)
             payload = {"profile": "replicated", "replicas": 2, "counts": [120],
                        "designs": ["pool", "pubsub", "nats"],
                        "runtimes": ["bun", "python"], "behavior": "normal",
-                       "rate": 10, "tokens": 10, "c_stream": "grouped", "wakeup": True}
+                       "rate": 10, "tokens": 10, "c_stream": "grouped", "wakeup": True, "browser_demo": True}
             sid = call("/api/sweep", payload)["sweep_id"]
+            seen = set()
+
+            def current_demo():
+                state = call("/api/state")
+                run = state.get("run") or {}
+                url = run.get("demo_url")
+                return url if url and url not in seen else None
+
+            for _ in range(6):
+                url = eventually(current_demo, process, 45)
+                check_demo(url, payload["tokens"])
+                seen.add(url)
             end = eventually(lambda: (s if not (s := call("/api/state"))["running"] else None), process, 240)
             assert not end["error"], end
             sweep = ROOT / "results" / "sweeps" / sid
@@ -67,6 +104,9 @@ def main():
                 assert data["valid"] and data["loss"]["received_tokens"] == 1200, data.get("loss")
                 assert data["scheduled_to_delivery_ms"]["p99"] >= 0
                 assert sum(data["connection_check"]["observed_per_replica"]) == 120 and all(data["connection_check"]["observed_per_replica"])
+                assert data["connection_check"]["browser_demo_opens"] == 1
+                app_totals = data["connection_check"]["terminal_server_sessions"]
+                assert sum(r["opened"] for r in app_totals) == 121, app_totals
                 resources = json.loads(file.with_name("resources.json").read_text())
                 topology = json.loads(file.with_name("broker_topology.json").read_text())
                 assert resources["processes"] == {"app": 2, "broker": 3}, resources
@@ -78,7 +118,7 @@ def main():
                 assert resources["simultaneous_peak_rss_bytes"]["combined"] > 0
             # UI reads the history API, not the raw on-disk run path.
             assert sid in json.dumps(call("/api/sweeps"))
-            print("Replicated CLI auto-start, Stop and all six 120-client UI lanes passed.")
+            print("Replicated CLI auto-start, Stop and one incremental demo stream plus 120 measured connections in each of six lanes passed.")
         except BaseException:
             log.seek(0)
             print(log.read().decode(errors="replace")[-20000:])

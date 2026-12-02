@@ -783,6 +783,9 @@ pool: "Pool | NotifyHub | NatsHub | NatsGroupHub | None" = None
 loop_lag = {"max_ms": 0.0, "samples": deque(maxlen=6000)}
 sessions = {"active": 0, "opened": 0, "closed": 0, "max_qdepth": 0,
             "slow_disconnects": 0, "broker_disconnects": 0, "rejected": 0, "write_timeouts": 0, "history_gaps": 0}
+DEMO_KEY = os.getenv("SSE_DEMO_KEY") if not (PRODUCTION or INTERNAL_KEY) else None
+DEMO_SID = os.getenv("SSE_DEMO_SID")
+browser_demo = {"active": 0, "opened": 0}
 lag_task = None
 cursor_redis = None
 
@@ -917,12 +920,20 @@ async def stream(sid: str, request: Request):
     require_ingress(request)
     if not re.fullmatch(r"(?:0|[1-9][0-9]{0,14})", sid):
         raise HTTPException(400, "invalid session id")
+    demo = request.query_params.get("demo")
+    if demo is not None:
+        if not (DEMO_KEY and demo == DEMO_KEY and sid == DEMO_SID):
+            raise HTTPException(404)
+        if browser_demo["opened"]:
+            raise HTTPException(409, "the browser demo slot is already used")
     if sessions["active"] >= ACTIVE_MAX:
         sessions["rejected"] += 1
         raise HTTPException(503, "SSE capacity reached", headers={"Retry-After": "1"})
     key = f"{KEY_PREFIX}{sid}".encode()
     cursor = resume_from(request)
     expected = await expected_after(sid, key, cursor)
+    if demo is not None and browser_demo["opened"]:
+        raise HTTPException(409, "the browser demo slot is already used")
     if sessions["active"] >= ACTIVE_MAX:
         sessions["rejected"] += 1
         raise HTTPException(503, "SSE capacity reached", headers={"Retry-After": "1"})
@@ -935,6 +946,8 @@ async def stream(sid: str, request: Request):
         raise HTTPException(503, str(e), headers={"Retry-After": "1"}) from e
     sessions["active"] += 1
     sessions["opened"] += 1
+    if demo is not None:
+        browser_demo["active"] = browser_demo["opened"] = 1
 
     def fmt(fields, srv_ns, eid) -> bytes:
         if fields[b"t"] == DONE:
@@ -953,6 +966,8 @@ async def stream(sid: str, request: Request):
             conn.q = None
             sessions["active"] -= 1
             sessions["closed"] += 1
+            if demo is not None:
+                browser_demo["active"] = 0
 
     async def gen():
         try:
@@ -1016,6 +1031,7 @@ async def stats(request: Request):
         "ts": time.time(),
         "design": DESIGN,
         "sessions": dict(sessions),
+        "browser_demo": dict(browser_demo),
         **pool_stats(),
         "loop_lag_ms": {"p50": s[len(s) // 2], "p99": s[int(len(s) * 0.99)], "max": loop_lag["max_ms"]},
         "config": {"design": DESIGN, "workers": NUM_WORKERS, "per_worker": STREAMS_PER_WORKER,

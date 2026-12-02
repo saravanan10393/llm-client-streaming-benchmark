@@ -329,6 +329,7 @@ def arguments():
     ap.add_argument("--local-broker-pid", action="append", type=int, default=[],
                     help="sample cumulative CPU and simultaneous RSS for local managed app and listed broker PIDs")
     ap.add_argument("--app-replicas", type=int, default=1, help="managed replica processes on adjacent local ports")
+    ap.add_argument("--browser-demo", action="store_true", help="allow one extra local SSE stream for the dashboard")
     ap.add_argument("--app-endpoint", action="append", default=[], help="direct prestarted app URL; repeat per replica")
     ap.add_argument("--clock-mode", choices=("same-host", "correctness-only"),
                     help="external defaults to correctness-only; same-host explicitly attests native, untunneled wall-clock sharing")
@@ -357,6 +358,10 @@ def arguments():
     if a.local_broker_pid and (a.app_endpoint or len(set(a.local_broker_pid)) != len(a.local_broker_pid)
                                or min(a.local_broker_pid) <= 1):
         ap.error("resource sampling requires managed apps and distinct local broker PIDs >1")
+    if a.browser_demo and (a.app_endpoint or os.getenv("SSE_INTERNAL_KEY")
+                           or os.getenv("SSE_PRODUCTION") == "1"
+                           or os.getenv("SSE_HOST", "127.0.0.1") != "127.0.0.1"):
+        ap.error("--browser-demo requires locally managed loopback apps without production ingress")
     if a.app_endpoint and a.app_replicas != 1:
         ap.error("use either managed --app-replicas or explicit external --app-endpoint")
     a.app_endpoint = [base.rstrip("/") for base in a.app_endpoint]
@@ -402,6 +407,10 @@ def arguments():
 def measure(a, out, status, children, broker, setup_s):
     server_urls = a.app_endpoint or [f"http://127.0.0.1:{a.port + i}" for i in range(a.app_replicas)]
     server_url, servers = server_urls[0], []
+    routing = "jetstream-group" if a.design == "nats" and a.nats_stream == "grouped" else "session"
+    demo_replica, _ = replica_indexes(a.sid_start, a.sid_start, len(server_urls), routing)
+    demo_key = uuid.uuid4().hex if a.browser_demo else None
+    demo = {"demo_url": f"{server_urls[demo_replica]}/stream/{a.sid_start}?demo={demo_key}"} if demo_key else {}
     if not a.app_endpoint:
         for i in range(a.app_replicas):
             port = a.port + i
@@ -409,6 +418,10 @@ def measure(a, out, status, children, broker, setup_s):
                        STREAMS_PER_WORKER=str(a.per_worker), WAKEUP="1" if a.wakeup else "0",
                        COALESCE="1" if a.coalesce else "0", DESIGN=a.design, NATS_URL=a.nats_url, NATS_STREAM=a.nats_stream,
                        NOTIFY_BATCH="0" if a.pubsub_unbatched else "1", PORT=str(port), VALKEY_CLUSTER="1" if a.valkey_cluster else "0")
+            env.pop("SSE_DEMO_KEY", None)
+            env.pop("SSE_DEMO_SID", None)
+            if demo_key and i == demo_replica:
+                env.update(SSE_DEMO_KEY=demo_key, SSE_DEMO_SID=str(a.sid_start), SSE_HOST="127.0.0.1")
             if a.runtime == "bun":
                 argv, cwd = [BUN, "server.ts"], HERE / "bunserver"
             else:
@@ -460,7 +473,7 @@ def measure(a, out, status, children, broker, setup_s):
     cfg = {"scenario": scenario, "redis_url": a.redis_url, "server_url": server_url, "design": a.design,
            "nats_url": a.nats_url, "behavior": a.behavior, "server_urls": server_urls,
            "sid_start": a.sid_start, "one_way_timing": one_way, "valkey_cluster": a.valkey_cluster,
-           "routing": "jetstream-group" if a.design == "nats" and a.nats_stream == "grouped" else "session",
+           "routing": routing,
            "independent_worker_clock": bool(a.publisher_wrapper or a.client_wrapper)}
 
     def workers(module, config, stem, count, extension, wrapper=None):
@@ -475,7 +488,7 @@ def measure(a, out, status, children, broker, setup_s):
         return result
 
     write_json(out / "client_cfg.json", cfg)
-    status("connecting", sessions=a.sessions, watch_sid=a.sid_start, server_url=server_url)
+    status("connecting", sessions=a.sessions, **demo)
     clients = workers("loadclient.py", "client_cfg.json", "client", a.clients_procs, "npz", a.client_wrapper)
     if on_time_barrier:
         t0 = time.monotonic()
@@ -490,7 +503,7 @@ def measure(a, out, status, children, broker, setup_s):
     manifest = provenance(a, broker, scenario, server_urls, readiness_stats)
     write_json(out / "manifest.json", manifest)
     write_json(out / "pub_cfg.json", cfg)
-    status("streaming", sessions=a.sessions, watch_sid=a.sid_start, server_url=server_url, start_at=start_at)
+    status("streaming", sessions=a.sessions, start_at=start_at, **demo)
     sampler = None
     if a.local_broker_pid:
         names = ("nats-server",) if a.design == "nats" else ("valkey-server", "redis-server")
@@ -535,7 +548,9 @@ def measure(a, out, status, children, broker, setup_s):
             "t": round(time.time() - start_at, 3), "interval_s": round(interval, 3),
             "redis_clients": conns, "redis_cpu_pct": cpu, "server_cpu_pct": sum(replica_cpus) if replica_cpus else None,
             "replica_cpu_pct": replica_cpus,
-            "active": sum(r["sessions"]["active"] for r in stats), "msgs_per_s": round(sum(r["msgs"] for r in stats) / interval, 1),
+            "active": sum(r["sessions"]["active"] - r.get("browser_demo", {}).get("active", 0) for r in stats),
+            "demo_active": sum(r.get("browser_demo", {}).get("active", 0) for r in stats),
+            "msgs_per_s": round(sum(r["msgs"] for r in stats) / interval, 1),
             "xreads_per_s": round(sum(r["xreads"] for r in stats) / interval, 1), "xread_timeouts": sum(r["timeouts"] for r in stats),
             "max_batch": max(r["max_batch"] for r in stats), "max_qdepth": max(r["sessions"]["max_qdepth"] for r in stats),
             "loop_lag_p99": round(max(r["loop_lag_ms"]["p99"] for r in stats), 1), "loop_lag_max": round(max(r["loop_lag_ms"]["max"] for r in stats), 1),
@@ -563,7 +578,9 @@ def measure(a, out, status, children, broker, setup_s):
     terminal = [read_stats(base, clock=one_way) for base in server_urls]
     terminal_sessions = [st["sessions"] for st in terminal]
     for replica, initial, final in zip(manifest["replicas"], readiness_stats, terminal, strict=True):
-        replica["opened_delta"] = final["sessions"]["opened"] - initial["sessions"]["opened"]
+        demo_opens = final.get("browser_demo", {}).get("opened", 0) - initial.get("browser_demo", {}).get("opened", 0)
+        replica["demo_opened_delta"] = demo_opens
+        replica["opened_delta"] = final["sessions"]["opened"] - initial["sessions"]["opened"] - demo_opens
         replica["end_clock"] = final.get("_clock_evidence")
     write_json(out / "manifest.json", manifest)
     return aggregate(a, parts, pubstats, timeline, manifest, setup_s, out, status, terminal_sessions)
@@ -592,7 +609,9 @@ def aggregate(a, parts, pubstats, timeline, manifest, setup_s, out, status, term
         if a.behavior in ("reload", "overlap"):
             expected_per_replica[resume] += 1
     opened, expected_opens = sum(opened_per_replica), sum(expected_per_replica)
+    demo_opened = sum(r["demo_opened_delta"] for r in manifest["replicas"])
     valid = (nerrors == 0 and opened_per_replica == expected_per_replica
+             and 0 <= demo_opened <= int(a.browser_demo)
              and all(r["complete"] == r["sessions"] for r in recovered.values()))
     cat = lambda key: combine(parts, key)
     lat = cat("lat")
@@ -629,6 +648,7 @@ def aggregate(a, parts, pubstats, timeline, manifest, setup_s, out, status, term
         "publish_events_including_done": pub_total, "publisher_parts": pubstats,
         "connection_check": {"expected_opens": expected_opens, "observed_opens": opened,
                              "expected_per_replica": expected_per_replica, "observed_per_replica": opened_per_replica,
+                             "browser_demo_opens": demo_opened,
                              "terminal_server_sessions": terminal_sessions[0] if count == 1 else terminal_sessions},
         "driver_phase_verified": driver_phase_verified,
         "publisher_tokens_per_second": round(expected / actual_sec, 1) if actual_sec and actual_sec > 0 else None,
