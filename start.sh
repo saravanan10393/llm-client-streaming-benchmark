@@ -1,24 +1,15 @@
 #!/usr/bin/env bash
-# One command to set up and start the streaming benchmark on macOS.
-#
-#   ./start.sh            install whatever is missing, then start the dashboard (http://127.0.0.1:8091)
-#   ./start.sh --setup    only install / check dependencies
-#   PORT=9000 ./start.sh  dashboard on another port (NO_OPEN=1 to not open the browser)
-#
-# What it ensures (each step is skipped when already present):
-#   Xcode Command Line Tools  needed to compile Valkey (prompts the macOS installer if missing)
-#   uv + Python 3.12          uv from astral.sh into ~/.local/bin; uv fetches Python 3.12 (.python-version) and the venv
-#   Bun                       from bun.sh into ~/.bun; then `bun install` in bunserver/
-#   Valkey 9.0.3              built from the official source release into ./bin (no Homebrew, no system install)
-#   NATS server 2.12.15       official macOS release (SHA-256 checked) into ./bin
-# Brokers are NOT started here: the dashboard starts them natively on demand
-# (Valkey 127.0.0.1:6391, NATS 127.0.0.1:4224, monitor 8224; logs in results/brokers/).
+# Install native dependencies and run the existing local dashboard.
+# ./start.sh               open the dashboard without starting a sweep
+# ./start.sh --replicated  open it and start the 2,500/5,000-client A/B/C sweep
+# ./start.sh --setup       check/install dependencies, then exit
+# PORT=9000 NO_OPEN=1 ./start.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 ROOT=$(pwd)
 
-VALKEY_VERSION=9.0.3
-NATS_VERSION=2.12.15
+VALKEY_VERSION=9.0.8
+NATS_VERSION=2.15.0
 PORT=${PORT:-8091}
 DEPS="$ROOT/.deps"   # downloads and build trees (git-ignored)
 BIN="$ROOT/bin"      # broker binaries the dashboard runs (git-ignored)
@@ -27,21 +18,31 @@ say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 ok()   { printf '    \033[32mok\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit 1; }
 
-[[ $(uname -s) == Darwin ]] || die "this script targets macOS"
+mode=${1:-}
+case "$mode" in ""|--replicated|--setup) ;; *) die "usage: ./start.sh [--replicated|--setup]" ;; esac
+[[ $# -le 1 ]] || die "usage: ./start.sh [--replicated|--setup]"
+case $(uname -s) in
+  Darwin) PLATFORM=darwin; JOBS=$(sysctl -n hw.ncpu) ;;
+  Linux) PLATFORM=linux; JOBS=$(getconf _NPROCESSORS_ONLN) ;;
+  *) die "unsupported operating system: $(uname -s)" ;;
+esac
 case $(uname -m) in
-  arm64)  ARCH=arm64 ;;
+  arm64|aarch64) ARCH=arm64 ;;
   x86_64) ARCH=amd64 ;;
   *) die "unsupported CPU: $(uname -m)" ;;
 esac
 mkdir -p "$DEPS" "$BIN"
+export PATH="$BIN:$PATH"
+export UV_CACHE_DIR="${UV_CACHE_DIR:-$DEPS/uv-cache}"
+export BUN_INSTALL_CACHE_DIR="${BUN_INSTALL_CACHE_DIR:-$DEPS/bun-cache}"
 
-# ---------------------------------------------------------------- Xcode Command Line Tools (cc, make)
-say "Xcode Command Line Tools"
-if ! xcode-select -p >/dev/null 2>&1 || ! command -v make >/dev/null || ! command -v cc >/dev/null; then
+if [[ "$PLATFORM" == darwin ]] && ! xcode-select -p >/dev/null 2>&1; then
   xcode-select --install >/dev/null 2>&1 || true
-  die "Install the Command Line Tools in the macOS dialog that just opened, then run ./start.sh again."
+  die "Install the Command Line Tools in the macOS dialog, then run the same command again."
 fi
-ok "$(xcode-select -p)"
+for dep in curl tar make cc; do
+  command -v "$dep" >/dev/null || die "install $dep and rerun (required for native Valkey setup)"
+done
 
 # ---------------------------------------------------------------- uv + Python
 say "uv + Python"
@@ -67,7 +68,7 @@ ok "bun $(bun --version)"
 
 # ---------------------------------------------------------------- Valkey (built from source)
 say "Valkey $VALKEY_VERSION"
-if ! "$BIN/valkey-server" --version 2>/dev/null | grep -q "v=$VALKEY_VERSION "; then
+if [[ ! -x "$BIN/valkey-cli" ]] || ! "$BIN/valkey-server" --version 2>/dev/null | grep -q "v=$VALKEY_VERSION "; then
   src="$DEPS/valkey-$VALKEY_VERSION"
   if [[ ! -d $src ]]; then
     curl -fL --progress-bar "https://github.com/valkey-io/valkey/archive/refs/tags/$VALKEY_VERSION.tar.gz" \
@@ -75,20 +76,24 @@ if ! "$BIN/valkey-server" --version 2>/dev/null | grep -q "v=$VALKEY_VERSION "; 
     tar -xzf "$DEPS/valkey-$VALKEY_VERSION.tar.gz" -C "$DEPS"
   fi
   echo "    compiling (about a minute)…"
-  make -C "$src" -j"$(sysctl -n hw.ncpu)" BUILD_TLS=no valkey-server >"$DEPS/valkey-build.log" 2>&1 \
+  make -C "$src" -j"$JOBS" BUILD_TLS=no MALLOC=libc valkey-server valkey-cli >"$DEPS/valkey-build.log" 2>&1 \
     || die "Valkey build failed, see $DEPS/valkey-build.log"
-  cp "$src/src/valkey-server" "$BIN/valkey-server"
+  cp "$src/src/valkey-server" "$src/src/valkey-cli" "$BIN/"
 fi
 ok "$("$BIN/valkey-server" --version | cut -d' ' -f1-3)"
 
 # ---------------------------------------------------------------- NATS server (official release)
 say "NATS server $NATS_VERSION"
 if ! "$BIN/nats-server" --version 2>/dev/null | grep -q "v$NATS_VERSION\$"; then
-  name="nats-server-v$NATS_VERSION-darwin-$ARCH"
+  name="nats-server-v$NATS_VERSION-$PLATFORM-$ARCH"
   base="https://github.com/nats-io/nats-server/releases/download/v$NATS_VERSION"
   curl -fL --progress-bar "$base/$name.tar.gz" -o "$DEPS/$name.tar.gz"
-  want=$(curl -fsSL "$base/SHA256SUMS" | awk -v f="$name.tar.gz" '$2 == f {print $1}')
-  got=$(shasum -a 256 "$DEPS/$name.tar.gz" | cut -d' ' -f1)
+  want=$(curl -fsSL "$base/SHA256SUMS" | awk -v f="$name.tar.gz" '($2 == f || $2 == "*" f) {print $1}')
+  if command -v shasum >/dev/null 2>&1; then
+    got=$(shasum -a 256 "$DEPS/$name.tar.gz" | cut -d' ' -f1)
+  else
+    got=$(sha256sum "$DEPS/$name.tar.gz" | cut -d' ' -f1)
+  fi
   [[ -n $want && $want == "$got" ]] || die "NATS download checksum mismatch ($got vs $want)"
   tar -xzf "$DEPS/$name.tar.gz" -C "$DEPS"
   cp "$DEPS/$name/nats-server" "$BIN/nats-server"
@@ -96,21 +101,44 @@ if ! "$BIN/nats-server" --version 2>/dev/null | grep -q "v$NATS_VERSION\$"; then
 fi
 ok "$("$BIN/nats-server" --version)"
 
-[[ ${1:-} == --setup ]] && { say "Setup complete. Run ./start.sh to start the dashboard."; exit 0; }
+[[ "$mode" == --setup ]] && { say "Setup complete. Run ./start.sh to start the dashboard."; exit 0; }
 
-# ---------------------------------------------------------------- limits + start
-# 5,000 SSE clients need ~10k sockets across the load-client, app and broker processes; macOS's default is 256.
+# 5,000 SSE clients require elevated descriptor limits in the app and drivers.
 want_fds=65536
-max_fds=$(sysctl -n kern.maxfilesperproc)
-(( max_fds < want_fds )) && want_fds=$max_fds
-ulimit -n "$want_fds" 2>/dev/null || ulimit -n "$(ulimit -Hn)" 2>/dev/null || true
-(( $(ulimit -n) >= 20000 )) || echo "    warning: open-file limit is $(ulimit -n); runs above ~2,000 clients may fail"
+max_fds=$(ulimit -Hn)
+if [[ "$PLATFORM" == darwin ]]; then
+  kernel_max=$(sysctl -n kern.maxfilesperproc)
+  (( kernel_max < want_fds )) && want_fds=$kernel_max
+fi
+if [[ "$max_fds" =~ ^[0-9]+$ ]] && (( max_fds < want_fds )); then want_fds=$max_fds; fi
+ulimit -Sn "$want_fds" 2>/dev/null || true
+soft_fds=$(ulimit -Sn)
+if [[ "$soft_fds" =~ ^[0-9]+$ ]] && (( soft_fds < 10000 )); then
+  echo "    warning: open-file limit is $soft_fds; 5,000-client runs may fail" >&2
+fi
 
-if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-  die "port $PORT is already in use (another dashboard?). Use PORT=<free port> ./start.sh"
+# Explicit mode is the only command that starts a sweep on launch.
+if [[ "$mode" == --replicated ]]; then
+  export SSE_DASHBOARD_AUTORUN=replicated
+fi
+if command -v lsof >/dev/null && lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+  die "port $PORT is already in use. Use PORT=<free port> ./start.sh"
 fi
 url="http://127.0.0.1:$PORT"
-say "Dashboard on $url  (Ctrl-C to stop; brokers keep running, see README to stop them)"
-[[ -z ${NO_OPEN:-} ]] && ( for _ in $(seq 60); do curl -fs "$url/api/state" >/dev/null 2>&1 && { open "$url"; exit; }; sleep 0.5; done ) &
+say "Dashboard on $url (Ctrl-C to stop)"
+if [[ "$mode" == --replicated ]]; then say "Starting replicated A/B/C on Python and Bun at 2,500 and 5,000 clients."; fi
+if [[ -z ${NO_OPEN:-} ]]; then
+  (
+    for _ in $(seq 60); do
+      if curl -fs "$url/api/state" >/dev/null 2>&1; then
+        if [[ "$PLATFORM" == darwin ]]; then open "$url"
+        elif command -v xdg-open >/dev/null; then xdg-open "$url"
+        fi
+        break
+      fi
+      sleep 0.5
+    done
+  ) >/dev/null 2>&1 &
+fi
 export PORT
 exec uv run --frozen python dashboard.py

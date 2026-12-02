@@ -8,24 +8,33 @@ token arrives. The current CLI separates publisher-dispatch-to-frame latency, sc
 recovery. Only validated normal runs are eligible for steady-state latency comparisons. The default dashboard is a disposable local fixture. The deployment guide covers
 private service images, broker durability, ingress authorization and production rollout gates.
 
-## Quick start (macOS)
-```bash
-git clone https://github.com/saravanan10393/llm-client-streaming-benchmark.git && cd llm-client-streaming-benchmark
-```
-```bash
-./start.sh
-```
-`start.sh` installs anything missing (Xcode Command Line Tools, uv + Python 3.12, Bun, Valkey 9.0.3 built from
-source, NATS server 2.12.15 official build) into the repo or your home folder, without Homebrew or sudo, then opens
-the dashboard at http://127.0.0.1:8091. Pick client counts, designs, runtimes and start a sweep; the dashboard starts
-Valkey and NATS natively on demand. Stop the brokers afterwards with
-`pkill -f "bin/valkey-server"; pkill -f "bin/nats-server"`.
+## Run the replicated benchmark locally
 
-The dashboard runs everything on one machine. Use only **disposable, local**
-brokers with its dedicated mode: the runner resets fixture keys/streams. For headless runs use a fresh name and
-`uv run --frozen python run.py --dedicated-local-broker --name my-run-001 --design pubsub --runtime bun`.
-See the [audit](docs/benchmark-audit.md), [test and hardening guide](docs/hardening.md),
-and [methodology](docs/methodology.md).
+From a checkout on `main`, one command starts the benchmark and opens the existing dashboard:
+
+```bash
+./start.sh --replicated
+```
+
+Open [http://127.0.0.1:8091](http://127.0.0.1:8091) if the browser does not open automatically.
+This starts the full **2,500 and 5,000-client** sweep of A, B and C on Bun and Python:
+two app replicas; A and B each with one Valkey primary plus two asynchronous replicas;
+C with grouped, file-backed JetStream on three nodes. The tests run sequentially
+against disposable localhost fixtures, not an existing production broker.
+Use **Stop** in the dashboard to end the sweep. Running `./start.sh` without the flag
+opens the same dashboard without starting load; choose cases and **Baseline** or
+**Replicated** there. Results stay under `results/sweeps/`.
+
+The script supports macOS and Linux and installs local dependencies as needed:
+uv/Python 3.12, Bun, Valkey 9.0.8 and NATS 2.15.0. You need standard build tools
+(Xcode Command Line Tools on macOS, a compiler and make on Linux). First setup
+downloads packages and builds Valkey. Use `PORT=9000` for an alternate dashboard
+port or `NO_OPEN=1` to skip opening the browser. The full sweep can use substantial
+local CPU and may report a lower achieved publisher rate on smaller machines;
+compare that rate and scheduled-to-client latency along with dispatch latency.
+
+For the headless runner and isolation rules, see the [audit](docs/benchmark-audit.md),
+[test and hardening guide](docs/hardening.md), and [methodology](docs/methodology.md).
 
 ## Distributed mode
 

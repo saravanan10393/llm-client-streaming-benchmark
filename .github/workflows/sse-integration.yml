@@ -97,3 +97,19 @@ jobs:
       - name: Remove disposable containers and volumes
         if: always()
         run: docker compose -f deploy/compose.yaml down --volumes
+
+  native-local:
+    name: Native macOS dashboard command
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install pinned native dependencies with the public launch script
+        run: bash ./start.sh --setup
+      - name: Verify auto-start, cancellation, and replicated results in dashboard history
+        run: .venv/bin/python tools/smoke_dashboard_cli.py
+      - name: Print failure details
+        if: failure()
+        run: find results/sweeps -name '*.log' -exec tail -n 50 {} \; || true

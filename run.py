@@ -326,6 +326,8 @@ def arguments():
     ap.add_argument("--valkey-io-threads", type=int, default=1)
     ap.add_argument("--port", type=int, default=8077)
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--local-broker-pid", action="append", type=int, default=[],
+                    help="sample cumulative CPU and simultaneous RSS for local managed app and listed broker PIDs")
     ap.add_argument("--app-replicas", type=int, default=1, help="managed replica processes on adjacent local ports")
     ap.add_argument("--app-endpoint", action="append", default=[], help="direct prestarted app URL; repeat per replica")
     ap.add_argument("--clock-mode", choices=("same-host", "correctness-only"),
@@ -352,6 +354,9 @@ def arguments():
         ap.error("nonzero session IDs require a fresh reserved borrowed-broker range within [0, 999999999]")
     if not 1 <= a.app_replicas <= 256 or not 0 < a.port <= 65536 - a.app_replicas:
         ap.error("invalid managed replica count or port range")
+    if a.local_broker_pid and (a.app_endpoint or len(set(a.local_broker_pid)) != len(a.local_broker_pid)
+                               or min(a.local_broker_pid) <= 1):
+        ap.error("resource sampling requires managed apps and distinct local broker PIDs >1")
     if a.app_endpoint and a.app_replicas != 1:
         ap.error("use either managed --app-replicas or explicit external --app-endpoint")
     a.app_endpoint = [base.rstrip("/") for base in a.app_endpoint]
@@ -486,6 +491,16 @@ def measure(a, out, status, children, broker, setup_s):
     write_json(out / "manifest.json", manifest)
     write_json(out / "pub_cfg.json", cfg)
     status("streaming", sessions=a.sessions, watch_sid=a.sid_start, server_url=server_url, start_at=start_at)
+    sampler = None
+    if a.local_broker_pid:
+        names = ("nats-server",) if a.design == "nats" else ("valkey-server", "redis-server")
+        if any(local_process(pid, names) is None for pid in a.local_broker_pid):
+            raise RuntimeError("resource sampling received a PID that does not identify a local broker")
+        argv = [PY, str(HERE / "tools/sample_process_resources.py"), "--out", str(out / "resources.json")]
+        argv += [val for child in servers for val in ("--app", str(child.pid))]
+        argv += [val for pid in a.local_broker_pid for val in ("--broker", str(pid))]
+        sampler = subprocess.Popen(argv, cwd=HERE)
+        children.append(sampler)
     pubs = workers("publisher.py", "pub_cfg.json", "pub", a.pub_procs, "json", a.publisher_wrapper)
 
     timeline = []
@@ -534,6 +549,11 @@ def measure(a, out, status, children, broker, setup_s):
     check_success(clients, "client")
     check_success(pubs, "publisher")
     check_servers()
+    if sampler:
+        check_running(sampler, "resource sampler")
+        sampler.terminate()
+        if sampler.wait(timeout=5) or not (out / "resources.json").is_file():
+            raise RuntimeError("resource sampler did not produce a result")
     status("analyzing")
     parts = []
     for k in range(len(clients)):

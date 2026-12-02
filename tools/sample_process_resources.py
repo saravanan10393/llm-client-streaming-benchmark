@@ -54,7 +54,8 @@ def main():
         sample()
         time.sleep(0.2)
     sample()
-    result = {"sample_seconds": round(time.monotonic() - t0, 3), "samples": samples, "sample_errors": errors,
+    result = {"processes": {key: len(procs) for key, procs in groups.items()},
+              "sample_seconds": round(time.monotonic() - t0, 3), "samples": samples, "sample_errors": errors,
               "simultaneous_peak_rss_bytes": peak,
               "cpu_seconds": {k: round(last[k] - first[k], 3) for k in first}}
     temp = a.out.with_suffix(".pending")
