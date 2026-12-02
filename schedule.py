@@ -3,6 +3,12 @@ import random
 from dataclasses import dataclass
 
 
+WORDS = [w.encode() + b" " for w in (
+    "Streaming tokens through a shared pool of blocking readers looks efficient on paper, but every "
+    "wake-up re-registers one hundred keys, the event loop falls behind, and the words you are reading "
+    "start arriving in clumps instead of a steady flow. Watch the gaps grow as more clients connect."
+).split()]
+
 @dataclass
 class Scenario:
     sessions: int
@@ -42,3 +48,13 @@ class Scenario:
         if self.mode == "steady":
             return 0.0  # connect immediately; orchestrator waits for all before start_at
         return self.session_start(i) - self.connect_lead
+
+    def replay_connect_at(self, i: int, behavior: str) -> float:
+        """Scheduled replay phase; run.py checks it against observed publish brackets."""
+        timeline = self.timeline(i)
+        if behavior == "post_done":
+            return timeline[-1] + 0.5
+        if behavior != "late":
+            raise ValueError(f"unknown replay behavior: {behavior}")
+        rng = random.Random(self.seed * 99_917 + i)
+        return timeline[0] + rng.uniform(0.25, 0.60) * (timeline[-2] - timeline[0])

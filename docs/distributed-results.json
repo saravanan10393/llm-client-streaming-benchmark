@@ -1,0 +1,1089 @@
+{
+  "source_sha256": {
+    "run.py": "a442338a67b1af7d598437748e9a3efcc7c9230061f6f43f0c3df21ac313fc35",
+    "schedule.py": "407d7ddc18f74c77a045535328c0c10e3ad3323151f9436b4c49b872d460b480",
+    "publisher.py": "7a730db6d4d3b9c2565c88e2ea803865bf9103f147dcd727b963432bdc9dfe72",
+    "loadclient.py": "206033113c35ceef4ba8793afc17ce1c7fbb1f55ca2f0ba25affb1d69c5772ca",
+    "nats_setup.py": "b9ec0e933e5f9f09dca0bf701446d46f003c707b6bf42db97ba2e20c34019dcd",
+    "server.py": "81e6c0d5681109ec72c583620a77116bf7feca03cde7f50f0ca50aa5e4e8ac16",
+    "bunserver/server.ts": "64a69a5dfd6cddeb6f430e87874539aab3a2979eb45558619e73cc87e980c496",
+    "uv.lock": "ded79d2ead500418466b929b13ee6f508b316fddf724e2ae20582ccb45b51849",
+    "bunserver/bun.lock": "207256dfec0dc9164dfec29daed880f3a8a5bf215f1d2782f9d39e9f4c542a79"
+  },
+  "runs": [
+    {
+      "design": "pool",
+      "runtime": "python",
+      "latency_ms": {
+        "p50": 1727.36,
+        "p75": 2243.75,
+        "p90": 2761.96,
+        "p95": 3259.82,
+        "p99": 4855.54,
+        "p99.9": 5844.65,
+        "max": 6265.45
+      },
+      "scheduled_to_delivery_ms": {
+        "p50": 1727.79,
+        "p75": 2244.08,
+        "p90": 2762.24,
+        "p95": 3260.23,
+        "p99": 4855.73,
+        "p99.9": 5844.69,
+        "max": 6265.73
+      },
+      "publisher_tokens_per_second": 49379.3,
+      "confounds": {
+        "publisher_sched_lag_ms_max": 20.41912078857422,
+        "publisher_sched_lag_ms_p99": 3.8733482360839844,
+        "client_loop_lag_ms": {
+          "p50": 0.15,
+          "p99": 4.28,
+          "max": 87.73
+        }
+      },
+      "loss": {
+        "expected_tokens": 400000,
+        "received_tokens": 400000,
+        "missing": 0,
+        "duplicates": 0,
+        "extra": 0,
+        "sessions_with_errors": 0,
+        "sample_errors": []
+      },
+      "connection_check": {
+        "expected_opens": 5000,
+        "observed_opens": 5000,
+        "expected_per_replica": [
+          2500,
+          2500
+        ],
+        "observed_per_replica": [
+          2500,
+          2500
+        ],
+        "terminal_server_sessions": [
+          {
+            "active": 0,
+            "opened": 2500,
+            "closed": 2500,
+            "max_qdepth": 0,
+            "slow_disconnects": 0,
+            "broker_disconnects": 0,
+            "rejected": 0,
+            "write_timeouts": 0,
+            "history_gaps": 0
+          },
+          {
+            "active": 0,
+            "opened": 2500,
+            "closed": 2500,
+            "max_qdepth": 0,
+            "slow_disconnects": 0,
+            "broker_disconnects": 0,
+            "rejected": 0,
+            "write_timeouts": 0,
+            "history_gaps": 0
+          }
+        ]
+      },
+      "broker": {
+        "mode": "standalone",
+        "writes": "synthetic fixture only; no reset/configuration/cleanup",
+        "cpu_metric": "not sampled for borrowed broker"
+      },
+      "resources": {
+        "sample_seconds": 18.442,
+        "samples": 93,
+        "sample_errors": 0,
+        "simultaneous_peak_rss_bytes": {
+          "app": 402010112,
+          "broker": 29933568,
+          "combined": 431828992
+        },
+        "cpu_seconds": {
+          "app": 29.09,
+          "broker": 4.74
+        }
+      }
+    },
+    {
+      "design": "pool",
+      "runtime": "bun",
+      "latency_ms": {
+        "p50": 22.87,
+        "p75": 33.4,
+        "p90": 48.53,
+        "p95": 59.68,
+        "p99": 85.19,
+        "p99.9": 116.85,
+        "max": 151.89
+      },
+      "scheduled_to_delivery_ms": {
+        "p50": 25.98,
+        "p75": 36.87,
+        "p90": 52.37,
+        "p95": 63.6,
+        "p99": 88.47,
+        "p99.9": 118.07,
+        "max": 153.02
+      },
+      "publisher_tokens_per_second": 49327.0,
+      "confounds": {
+        "publisher_sched_lag_ms_max": 39.20292854309082,
+        "publisher_sched_lag_ms_p99": 19.408226013183594,
+        "client_loop_lag_ms": {
+          "p50": 0.12,
+          "p99": 12.74,
+          "max": 71.07
+        }
+      },
+      "loss": {
+        "expected_tokens": 400000,
+        "received_tokens": 400000,
+        "missing": 0,
+        "duplicates": 0,
+        "extra": 0,
+        "sessions_with_errors": 0,
+        "sample_errors": []
+      },
+      "connection_check": {
+        "expected_opens": 5000,
+        "observed_opens": 5000,
+        "expected_per_replica": [
+          2500,
+          2500
+        ],
+        "observed_per_replica": [
+          2500,
+          2500
+        ],
+        "terminal_server_sessions": [
+          {
+            "active": 0,
+            "opened": 2500,
+            "closed": 2500,
+            "max_qdepth": 0,
+            "slow_disconnects": 0,
+            "broker_disconnects": 0,
+            "rejected": 0,
+            "history_gaps": 0
+          },
+          {
+            "active": 0,
+            "opened": 2500,
+            "closed": 2500,
+            "max_qdepth": 0,
+            "slow_disconnects": 0,
+            "broker_disconnects": 0,
+            "rejected": 0,
+            "history_gaps": 0
+          }
+        ]
+      },
+      "broker": {
+        "mode": "standalone",
+        "writes": "synthetic fixture only; no reset/configuration/cleanup",
+        "cpu_metric": "not sampled for borrowed broker"
+      },
+      "resources": {
+        "sample_seconds": 15.682,
+        "samples": 79,
+        "sample_errors": 0,
+        "simultaneous_peak_rss_bytes": {
+          "app": 256294912,
+          "broker": 51544064,
+          "combined": 307781632
+        },
+        "cpu_seconds": {
+          "app": 18.23,
+          "broker": 7.97
+        }
+      }
+    },
+    {
+      "design": "pubsub",
+      "runtime": "python",
+      "latency_ms": {
+        "p50": 2025.41,
+        "p75": 3122.76,
+        "p90": 3929.46,
+        "p95": 4347.47,
+        "p99": 4885.02,
+        "p99.9": 5204.93,
+        "max": 5404.32
+      },
+      "scheduled_to_delivery_ms": {
+        "p50": 2026.48,
+        "p75": 3124.14,
+        "p90": 3930.55,
+        "p95": 4348.94,
+        "p99": 4885.73,
+        "p99.9": 5206.87,
+        "max": 5414.16
+      },
+      "publisher_tokens_per_second": 49374.9,
+      "confounds": {
+        "publisher_sched_lag_ms_max": 38.4676456451416,
+        "publisher_sched_lag_ms_p99": 18.6154842376709,
+        "client_loop_lag_ms": {
+          "p50": 0.14,
+          "p99": 9.45,
+          "max": 52.92
+        }
+      },
+      "loss": {
+        "expected_tokens": 400000,
+        "received_tokens": 400000,
+        "missing": 0,
+        "duplicates": 0,
+        "extra": 0,
+        "sessions_with_errors": 0,
+        "sample_errors": []
+      },
+      "connection_check": {
+        "expected_opens": 5000,
+        "observed_opens": 5000,
+        "expected_per_replica": [
+          2500,
+          2500
+        ],
+        "observed_per_replica": [
+          2500,
+          2500
+        ],
+        "terminal_server_sessions": [
+          {
+            "active": 0,
+            "opened": 2500,
+            "closed": 2500,
+            "max_qdepth": 0,
+            "slow_disconnects": 0,
+            "broker_disconnects": 0,
+            "rejected": 0,
+            "write_timeouts": 0,
+            "history_gaps": 0
+          },
+          {
+            "active": 0,
+            "opened": 2500,
+            "closed": 2500,
+            "max_qdepth": 0,
+            "slow_disconnects": 0,
+            "broker_disconnects": 0,
+            "rejected": 0,
+            "write_timeouts": 0,
+            "history_gaps": 0
+          }
+        ]
+      },
+      "broker": {
+        "mode": "cluster",
+        "writes": "synthetic fixture only; no reset/configuration/cleanup",
+        "cpu_metric": "not sampled for borrowed broker"
+      },
+      "resources": {
+        "sample_seconds": 18.264,
+        "samples": 92,
+        "sample_errors": 0,
+        "simultaneous_peak_rss_bytes": {
+          "app": 350973952,
+          "broker": 67969024,
+          "combined": 418566144
+        },
+        "cpu_seconds": {
+          "app": 28.19,
+          "broker": 6.9
+        }
+      }
+    },
+    {
+      "design": "pubsub",
+      "runtime": "bun",
+      "latency_ms": {
+        "p50": 22.69,
+        "p75": 43.26,
+        "p90": 100.37,
+        "p95": 151.22,
+        "p99": 243.78,
+        "p99.9": 319.89,
+        "max": 374.32
+      },
+      "scheduled_to_delivery_ms": {
+        "p50": 28.22,
+        "p75": 50.86,
+        "p90": 104.88,
+        "p95": 153.8,
+        "p99": 246.19,
+        "p99.9": 321.01,
+        "max": 377.52
+      },
+      "publisher_tokens_per_second": 49196.9,
+      "confounds": {
+        "publisher_sched_lag_ms_max": 41.72205924987793,
+        "publisher_sched_lag_ms_p99": 25.799036026000977,
+        "client_loop_lag_ms": {
+          "p50": 0.33,
+          "p99": 19.99,
+          "max": 105.94
+        }
+      },
+      "loss": {
+        "expected_tokens": 400000,
+        "received_tokens": 400000,
+        "missing": 0,
+        "duplicates": 0,
+        "extra": 0,
+        "sessions_with_errors": 0,
+        "sample_errors": []
+      },
+      "connection_check": {
+        "expected_opens": 5000,
+        "observed_opens": 5000,
+        "expected_per_replica": [
+          2500,
+          2500
+        ],
+        "observed_per_replica": [
+          2500,
+          2500
+        ],
+        "terminal_server_sessions": [
+          {
+            "active": 0,
+            "opened": 2500,
+            "closed": 2500,
+            "max_qdepth": 0,
+            "slow_disconnects": 0,
+            "broker_disconnects": 0,
+            "rejected": 0,
+            "history_gaps": 0
+          },
+          {
+            "active": 0,
+            "opened": 2500,
+            "closed": 2500,
+            "max_qdepth": 0,
+            "slow_disconnects": 0,
+            "broker_disconnects": 0,
+            "rejected": 0,
+            "history_gaps": 0
+          }
+        ]
+      },
+      "broker": {
+        "mode": "cluster",
+        "writes": "synthetic fixture only; no reset/configuration/cleanup",
+        "cpu_metric": "not sampled for borrowed broker"
+      },
+      "resources": {
+        "sample_seconds": 15.274,
+        "samples": 77,
+        "sample_errors": 0,
+        "simultaneous_peak_rss_bytes": {
+          "app": 274640896,
+          "broker": 44945408,
+          "combined": 319176704
+        },
+        "cpu_seconds": {
+          "app": 15.91,
+          "broker": 7.33
+        }
+      }
+    },
+    {
+      "design": "nats",
+      "runtime": "python",
+      "latency_ms": {
+        "p50": 3912.65,
+        "p75": 5810.49,
+        "p90": 6844.08,
+        "p95": 7223.88,
+        "p99": 7363.51,
+        "p99.9": 7783.67,
+        "max": 7819.46
+      },
+      "scheduled_to_delivery_ms": {
+        "p50": 3941.54,
+        "p75": 5828.49,
+        "p90": 6853.55,
+        "p95": 7241.44,
+        "p99": 7389.74,
+        "p99.9": 7795.82,
+        "max": 7834.32
+      },
+      "publisher_tokens_per_second": 49305.9,
+      "confounds": {
+        "publisher_sched_lag_ms_max": 118.20650100708008,
+        "publisher_sched_lag_ms_p99": 91.66264533996582,
+        "client_loop_lag_ms": {
+          "p50": 0.14,
+          "p99": 8.61,
+          "max": 45.24
+        }
+      },
+      "loss": {
+        "expected_tokens": 400000,
+        "received_tokens": 400000,
+        "missing": 0,
+        "duplicates": 0,
+        "extra": 0,
+        "sessions_with_errors": 0,
+        "sample_errors": []
+      },
+      "connection_check": {
+        "expected_opens": 5000,
+        "observed_opens": 5000,
+        "expected_per_replica": [
+          2500,
+          2500
+        ],
+        "observed_per_replica": [
+          2500,
+          2500
+        ],
+        "terminal_server_sessions": [
+          {
+            "active": 0,
+            "opened": 2500,
+            "closed": 2500,
+            "max_qdepth": 0,
+            "slow_disconnects": 0,
+            "broker_disconnects": 0,
+            "rejected": 0,
+            "write_timeouts": 0,
+            "history_gaps": 0
+          },
+          {
+            "active": 0,
+            "opened": 2500,
+            "closed": 2500,
+            "max_qdepth": 0,
+            "slow_disconnects": 0,
+            "broker_disconnects": 0,
+            "rejected": 0,
+            "write_timeouts": 0,
+            "history_gaps": 0
+          }
+        ]
+      },
+      "broker": {
+        "layout": "grouped",
+        "observed_stream_profiles": {
+          "TOK_G1000": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1001": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1002": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1003": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1004": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1005": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1006": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1007": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1008": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1009": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1010": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1011": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1012": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1013": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1014": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1015": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1016": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1017": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1018": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1019": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1020": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1021": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1022": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1023": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1024": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1025": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1026": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1027": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1028": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1029": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1030": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1031": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1032": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1033": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1034": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1035": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1036": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1037": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1038": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1039": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1040": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1041": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1042": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1043": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1044": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1045": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1046": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1047": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1048": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1049": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          }
+        },
+        "writes": "synthetic fixture only; no reset/configuration/cleanup",
+        "cpu_metric": "not sampled for borrowed broker"
+      },
+      "resources": {
+        "sample_seconds": 23.305,
+        "samples": 117,
+        "sample_errors": 0,
+        "simultaneous_peak_rss_bytes": {
+          "app": 328654848,
+          "broker": 939704320,
+          "combined": 1268359168
+        },
+        "cpu_seconds": {
+          "app": 37.02,
+          "broker": 19.55
+        }
+      }
+    },
+    {
+      "design": "nats",
+      "runtime": "bun",
+      "latency_ms": {
+        "p50": 30.93,
+        "p75": 48.17,
+        "p90": 71.29,
+        "p95": 86.05,
+        "p99": 119.85,
+        "p99.9": 174.31,
+        "max": 313.3
+      },
+      "scheduled_to_delivery_ms": {
+        "p50": 60.83,
+        "p75": 92.95,
+        "p90": 129.81,
+        "p95": 151.33,
+        "p99": 200.19,
+        "p99.9": 279.74,
+        "max": 460.8
+      },
+      "publisher_tokens_per_second": 48281.7,
+      "confounds": {
+        "publisher_sched_lag_ms_max": 189.56589698791504,
+        "publisher_sched_lag_ms_p99": 163.53559494018555,
+        "client_loop_lag_ms": {
+          "p50": 0.25,
+          "p99": 30.3,
+          "max": 154.74
+        }
+      },
+      "loss": {
+        "expected_tokens": 400000,
+        "received_tokens": 400000,
+        "missing": 0,
+        "duplicates": 0,
+        "extra": 0,
+        "sessions_with_errors": 0,
+        "sample_errors": []
+      },
+      "connection_check": {
+        "expected_opens": 5000,
+        "observed_opens": 5000,
+        "expected_per_replica": [
+          2500,
+          2500
+        ],
+        "observed_per_replica": [
+          2500,
+          2500
+        ],
+        "terminal_server_sessions": [
+          {
+            "active": 0,
+            "opened": 2500,
+            "closed": 2500,
+            "max_qdepth": 0,
+            "slow_disconnects": 0,
+            "broker_disconnects": 0,
+            "rejected": 0,
+            "history_gaps": 0
+          },
+          {
+            "active": 0,
+            "opened": 2500,
+            "closed": 2500,
+            "max_qdepth": 0,
+            "slow_disconnects": 0,
+            "broker_disconnects": 0,
+            "rejected": 0,
+            "history_gaps": 0
+          }
+        ]
+      },
+      "broker": {
+        "layout": "grouped",
+        "observed_stream_profiles": {
+          "TOK_G1100": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1101": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1102": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1103": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1104": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1105": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1106": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1107": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1108": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1109": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1110": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1111": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1112": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1113": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1114": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1115": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1116": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1117": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1118": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1119": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1120": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1121": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1122": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1123": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1124": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1125": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1126": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1127": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1128": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1129": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1130": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1131": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1132": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1133": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1134": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1135": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1136": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1137": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1138": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1139": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1140": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1141": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1142": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1143": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1144": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1145": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1146": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1147": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1148": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          },
+          "TOK_G1149": {
+            "storage": "file",
+            "replicas": 3,
+            "max_age_s": 900.0
+          }
+        },
+        "writes": "synthetic fixture only; no reset/configuration/cleanup",
+        "cpu_metric": "not sampled for borrowed broker"
+      },
+      "resources": {
+        "sample_seconds": 15.519,
+        "samples": 78,
+        "sample_errors": 0,
+        "simultaneous_peak_rss_bytes": {
+          "app": 211435520,
+          "broker": 1371611136,
+          "combined": 1574293504
+        },
+        "cpu_seconds": {
+          "app": 10.01,
+          "broker": 17.42
+        }
+      }
+    }
+  ]
+}

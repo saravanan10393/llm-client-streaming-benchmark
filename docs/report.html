@@ -103,6 +103,10 @@ html { scroll-behavior: smooth }
 <header>
   <div class="eyebrow">LLM token streaming over SSE · load test</div>
   <h1>Token Streaming Benchmark</h1>
+  <p class="note"><b>Historical data, not a current ranking.</b> These are the original Mac measurements. The
+  displayed cohorts do not all have verified matching configurations; grouped and per-key JetStream are
+  different designs for comparison purposes. Use the <a href="benchmark-audit.md">source audit</a> and the
+  <a href="methodology.md">repaired benchmark</a> for new comparisons.</p>
   <p class="muted">Three ways to fan LLM tokens out from a broker to thousands of browsers over SSE, each measured with a Python (FastAPI) and a Bun app server. Latency is the time from the LLM publishing a token to the browser receiving it.</p>
   <div class="setup" id="setup"></div>
   <div class="flows">
@@ -243,7 +247,7 @@ html { scroll-behavior: smooth }
   <div class="sec-head">
     <span class="rt-chip"><i style="background:var(--py)"></i>Python &nbsp;<i style="background:var(--bun)"></i>Bun</span>
     <h2>Python vs Bun</h2>
-    <p class="muted">Same designs, same brokers, same load. Only the app server changes.</p>
+    <p class="muted">Original comparison with the same stated load. The app runtime changes; exact per-run provenance is not available for every row.</p>
   </div>
   <div class="fig">
     <div class="cap"><h3>p99 latency, Python vs Bun</h3><span class="small">Log scale. Each row is one design at one client count; the label on the right is how many times slower Python was.</span></div>
@@ -256,12 +260,12 @@ html { scroll-behavior: smooth }
     <div class="chart" id="vs-jank"></div>
   </div>
   <div class="fig">
-    <div class="cap"><h3>App server CPU, Python vs Bun</h3><span class="small">Average CPU of the single app process, 100% = one core. Python's event loop is the bottleneck: it saturates while tokens queue up.</span></div>
+    <div class="cap"><h3>App server CPU, Python vs Bun</h3><span class="small">Average CPU of the single app process, 100% = one core. High app CPU and lag are consistent with saturation in these historical runs.</span></div>
     <div class="legend" data-legend="runtimes"></div>
     <div class="chart" id="vs-cpu"></div>
   </div>
   <div class="fig">
-    <div class="cap"><h3>Repeat passes at 5,000 clients</h3><span class="small">p99 of every 5,000-client run on this machine, one dot per pass. Log scale. Shows how much the tail moves between identical runs.</span></div>
+    <div class="cap"><h3>Repeat passes at 5,000 clients</h3><span class="small">p99 of every 5,000-client run on this machine, one dot per pass. Log scale. Shows variation in the recorded runs; identical effective settings were not verified.</span></div>
     <div class="legend" data-legend="runtimes"></div>
     <div class="chart" id="vs-passes"></div>
   </div>
@@ -469,11 +473,11 @@ function strip(id, title) {
 // ---------- text
 const t5 = (d, rt) => p5(d, rt);
 document.getElementById("py-lede").textContent = `At 1,000 clients all three designs deliver in about a millisecond. At 2,500 the Python process starts to fall behind (B p99 ${fmt(get("B", "python", 2500).lat.p99)}), and at 5,000 every design is seconds late: A ${fmt(t5("A", "python").lat.p99)}, B ${fmt(t5("B", "python").lat.p99)}, C ${fmt(t5("C", "python").lat.p99)} at p99.`;
-document.getElementById("py-note").textContent = `The brokers are not the problem here: Valkey sits at ${pct(t5("A", "python").bcpu)}–${pct(t5("B", "python").bcpu)} of one core while the Python app averages ${pct(Math.min(...["A","B","C"].map(d => t5(d, "python").scpu)))}–${pct(Math.max(...["A","B","C"].map(d => t5(d, "python").scpu)))} and its event loop stalls for up to ${fmt(Math.max(...["A","B","C"].map(d => t5(d, "python").loop)))}. Tokens wait in the app, then go out together: with B, ${pct(t5("B", "python").burst)} of tokens arrive less than 2 ms after the previous one.`;
-document.getElementById("bun-lede").textContent = `Bun keeps all three designs under ${fmt(bunWorst)} at p99 at 5,000 clients. B and C have the same median (${fmt(t5("B", "bun").lat.p50)} and ${fmt(t5("C", "bun").lat.p50)}); A's median is ${fmt(t5("A", "bun").lat.p50)} because each worker re-sends all 100 keys on every XREAD.`;
+document.getElementById("py-note").textContent = `In these runs, Valkey sits at ${pct(t5("A", "python").bcpu)}–${pct(t5("B", "python").bcpu)} of one core while the Python app averages ${pct(Math.min(...["A","B","C"].map(d => t5(d, "python").scpu)))}–${pct(Math.max(...["A","B","C"].map(d => t5(d, "python").scpu)))} and its event loop stalls for up to ${fmt(Math.max(...["A","B","C"].map(d => t5(d, "python").loop)))}. Tokens wait in the app, then go out together: with B, ${pct(t5("B", "python").burst)} of tokens arrive less than 2 ms after the previous one.`;
+document.getElementById("bun-lede").textContent = `Bun keeps all three designs under ${fmt(bunWorst)} at p99 at 5,000 clients. B and C have the same median (${fmt(t5("B", "bun").lat.p50)} and ${fmt(t5("C", "bun").lat.p50)}); A's median is ${fmt(t5("A", "bun").lat.p50)}; each worker re-sends its keys on every XREAD.`;
 document.getElementById("bun-note").textContent = `With Bun the broker becomes the cost to watch: A drives single-threaded Valkey to ${pct(t5("A", "bun").bcpu)} (its ceiling is 100%), C keeps NATS at ${pct(t5("C", "bun").bcpu)} (about 1.4 of the 4 cores it was given), and B uses ${pct(t5("B", "bun").bcpu)} of Valkey with ${t5("B", "bun").conns} connections.`;
 const bp = DATA.passes.filter(p => p.d === "B" && p.rt === "bun").map(p => p.lat.p99), cp = DATA.passes.filter(p => p.d === "C" && p.rt === "bun").map(p => p.lat.p99), ap = DATA.passes.filter(p => p.d === "A" && p.rt === "bun").map(p => p.lat.p99);
-document.getElementById("vs-note").textContent = `Across repeat passes on Bun at 5,000 clients, A's p99 stays at ${fmt(Math.min(...ap))}–${fmt(Math.max(...ap))}. B's p99 was ${fmt(Math.min(...bp))}–${fmt(Math.max(...bp))} and C's ${fmt(Math.min(...cp))}–${fmt(Math.max(...cp))}: the median doesn't move between identical runs, but the tail does. Python's numbers are thousands of milliseconds in every pass.`;
+document.getElementById("vs-note").textContent = `Across repeat passes on Bun at 5,000 clients, A's p99 stays at ${fmt(Math.min(...ap))}–${fmt(Math.max(...ap))}. B's p99 was ${fmt(Math.min(...bp))}–${fmt(Math.max(...bp))} and C's ${fmt(Math.min(...cp))}–${fmt(Math.max(...cp))}: B's median is much steadier than its tail. These rows do not establish identical settings or a universal winner. Python's numbers are thousands of milliseconds in every pass.`;
 
 // ---------- tables
 const tblRow = r => `<td class="l"><span class="sw" style="background:var(${DES[r.d].v})"></span>${r.d}</td><td class="l">${RT[r.rt].name}</td><td>${num(r.n)}</td>` +

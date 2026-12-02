@@ -1,0 +1,93 @@
+# Isolated, loopback-only staging topology. Not an Internet-facing deployment.
+services:
+  valkey:
+    image: ${VALKEY_IMAGE:-valkey/valkey:9.0.8-trixie}
+    command:
+      - valkey-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory
+      - 384mb
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - valkey-data:/data
+    networks: [broker]
+    mem_limit: 768m
+    healthcheck:
+      test: [CMD, valkey-cli, ping]
+      interval: 3s
+      timeout: 2s
+      retries: 12
+
+  nats:
+    image: ${NATS_IMAGE:-nats:2.15.0-alpine}
+    command: ["nats-server", "-c", "/etc/nats/staging.conf"]
+    environment:
+      GOMAXPROCS: "2"
+    volumes:
+      - ./nats.conf:/etc/nats/staging.conf:ro
+      - nats-data:/data
+    networks: [broker]
+    mem_limit: 768m
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+      interval: 3s
+      timeout: 2s
+      retries: 12
+
+  app:
+    build:
+      context: ..
+      target: ${SSE_RUNTIME:-bun}
+    environment:
+      DESIGN: ${SSE_DESIGN:-pubsub}
+      REDIS_URL: redis://valkey:6379
+      NATS_URL: nats://nats:4222
+      NATS_STREAM: grouped
+      SSE_QUEUE_MAX: "128"
+      SSE_ACTIVE_MAX: "512"
+      SSE_HEARTBEAT_S: "15"
+      WAKEUP: "1"
+    cpus: "2.0"
+    mem_limit: 1g
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
+    init: true
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    networks: [edge, broker]
+    depends_on:
+      valkey: {condition: service_healthy}
+      nats: {condition: service_healthy}
+
+  gateway:
+    image: ${NGINX_IMAGE:-nginx:1.30.8-alpine}
+    ports:
+      - "127.0.0.1:${SSE_PORT:-8080}:8080"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    networks: [edge]
+    depends_on:
+      app: {condition: service_healthy}
+    ulimits:
+      nofile: {soft: 65536, hard: 65536}
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/healthz"]
+      interval: 3s
+      timeout: 2s
+      retries: 12
+
+networks:
+  edge: {}
+  broker:
+    internal: true
+
+volumes:
+  valkey-data: {}
+  nats-data: {}

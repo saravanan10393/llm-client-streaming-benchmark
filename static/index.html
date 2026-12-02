@@ -61,7 +61,8 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
 .field { display: flex; flex-direction: column; gap: 5px; }
 .field label, .field .lbl { font-size: 12px; color: var(--ink-2); }
 .field input[type=text], .field input[type=number] { font: 14px "IBM Plex Mono", monospace; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg); color: var(--ink); }
-.field input#counts { width: 260px; } .field input[type=number] { width: 92px; }
+.controls #profile { min-height: 36px; }
+.field input#counts { width: min(260px, 75vw); } .field input[type=number] { width: 92px; }
 .checks { display: flex; gap: 14px; padding-bottom: 9px; flex-wrap: wrap; }
 .check { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--ink-2); }
 button { font: 600 14px "IBM Plex Sans", sans-serif; padding: 9px 18px; border-radius: 6px; border: 1px solid transparent; cursor: pointer; }
@@ -186,9 +187,14 @@ select { font: 14px "IBM Plex Sans", sans-serif; padding: 6px 8px; border-radius
   <h2>Run a sweep</h2>
   <div class="card">
     <div class="controls">
+      <div class="field"><label for="profile">Benchmark profile</label><select id="profile">
+        <option value="baseline">Single-node baseline</option>
+        <option value="replicated">Replicated brokers</option>
+      </select></div>
+      <div class="field"><label for="replicas">App replicas</label><input id="replicas" type="number" value="1" min="1" max="4"></div>
       <div class="field"><label for="counts">Client connections</label><input id="counts" type="text" value="250, 1000, 2500, 5000"></div>
-      <div class="field"><label for="rate">Tokens / s per stream</label><input id="rate" type="number" value="10" min="1" max="100"></div>
-      <div class="field"><label for="tokens">Tokens per answer</label><input id="tokens" type="number" value="100" min="10" max="2000"></div>
+      <div class="field"><label for="rate">Tokens / s per stream</label><input id="rate" type="number" value="10" min="0.01" max="1000" step="any"></div>
+      <div class="field"><label for="tokens">Tokens per answer</label><input id="tokens" type="number" value="100" min="1" max="2000"></div>
       <div class="field"><span class="lbl">Designs</span>
         <div class="checks">
           <label class="check"><input type="checkbox" id="dPool" checked><span class="sw A"></span>A · consumer pool</label>
@@ -203,14 +209,15 @@ select { font: 14px "IBM Plex Sans", sans-serif; padding: 6px 8px; border-radius
         </div>
       </div>
       <div class="field"><span class="lbl">Options</span>
-        <div class="checks"><label class="check"><input type="checkbox" id="wakeup">A: wake-up stream fix</label><label class="check"><input type="checkbox" id="bUnbatched">B: unbatched (1 read per notification)</label><label class="check">C layout <select id="cStream"><option value="grouped">one stream + consumer per 100 keys</option><option value="per_key">one stream per key</option><option value="single">one shared stream</option></select></label><label class="check" title="What every client does in this sweep. Every session's page is checked: each token once, in order, then done.">Clients <select id="behavior"><option value="normal">normal: connect, read to the end</option><option value="late">late join: connect mid-answer, no id</option><option value="reload">reload: reconnect with last id</option><option value="overlap">reload, old connection still open</option></select></label></div>
+        <div class="checks"><label class="check"><input type="checkbox" id="wakeup">A: wake-up stream fix</label><label class="check"><input type="checkbox" id="bUnbatched">B: unbatched (1 read per notification)</label><label class="check">C layout <select id="cStream"><option value="grouped">one stream + consumer per 100 keys</option><option value="per_key">one stream per key</option><option value="single">one shared stream</option></select></label><label class="check" title="What every client does in this sweep. Every session's page is checked: each token once, in order, then done.">Clients <select id="behavior"><option value="normal">normal: connect, read to the end</option><option value="late">late join: connect mid-answer, no id</option><option value="post_done">late join: after completion, no id</option><option value="reload">reload: reconnect with last id</option><option value="overlap">reload, old connection still open</option></select></label></div>
       </div>
       <button class="primary" id="startBtn">Start sweep</button>
       <button class="ghost" id="stopBtn" disabled>Stop</button>
     </div>
+    <div class="hint" id="profileHint"></div>
     <div class="steps" id="steps"></div>
     <div class="err" id="err"></div>
-    <div class="hint">For each client count, the selected designs run one after another (A, then B, then C), each once per selected runtime: the same N simulated browsers over SSE and the same token schedule, never at the same time. The runtime only changes the app server (Python FastAPI or Bun); the broker, publisher and load clients are identical. Valkey and NATS run natively on this Mac (no container VM in the network path); NATS is capped at 4 cores. This page watches session #0 of each run live. Each run takes about (tokens ÷ rate) + 10 s.</div>
+    <div class="hint">Cells run one at a time with the same seeded load. Live metrics do not add an SSE client. This is a same-host benchmark, not a multi-host SLA.</div>
   </div>
 </section>
 
@@ -438,9 +445,10 @@ select { font: 14px "IBM Plex Sans", sans-serif; padding: 6px 8px; border-radius
 <script>
 const $ = id => document.getElementById(id);
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const fmtMs = v => v == null || isNaN(v) ? '–' : v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1) + ' s' : (v < 10 ? v.toFixed(1) : Math.round(v)) + ' ms';
+const fmtMs = v => v == null || isNaN(v) ? '–' : v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1) + ' s' : (v < 10 ? v.toFixed(v < 1 ? 2 : 1) : Math.round(v)) + ' ms';
 const fmtN = v => v == null ? '–' : v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1) + 'k' : String(Math.round(v));
-const pctl = (arr, p) => { if (!arr.length) return null; const s = [...arr].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(s.length * p / 100))]; };
+const fmtPct = (v, digits = 0) => v == null ? '–' : v.toFixed(digits) + '%';
+const logValue = v => Number.isFinite(v) ? Math.max(0.1, v) : null;
 const D = { pool: { k: 'A', name: 'A · consumer pool', c: '--dA' }, pubsub: { k: 'B', name: 'B · pub/sub notify', c: '--dB' },
   nats: { k: 'C', name: 'C · NATS JetStream', c: '--dC' } };
 const DESIGNS = Object.keys(D);
@@ -451,27 +459,74 @@ const vLabel = v => `${D[v.d].k} · ${RT[v.rt].name}`;
 
 /* ---------- controls ---------- */
 let st = {};
+const PROFILE_LABEL = {baseline: 'Single-node baseline', replicated: 'Replicated brokers'};
+let chosenProfile = 'baseline', userPickedProfile = false, submitting = false, actionError = '';
+const presetIds = ['counts', 'replicas', 'rate', 'tokens', 'dPool', 'dPubsub', 'dNats', 'rtPython', 'rtBun', 'wakeup', 'bUnbatched', 'cStream', 'behavior'];
+const profileValues = {};
+function applyProfile(profile) {
+  profileValues[chosenProfile] = Object.fromEntries(presetIds.map(id => [id, $(id).type === 'checkbox' ? $(id).checked : $(id).value]));
+  const preset = profileValues[profile] || (profile === 'baseline' ? { counts: '250, 1000, 2500, 5000', replicas: '1', rtBun: false, wakeup: false } :
+    { counts: '2500, 5000', replicas: '2', rate: '10', tokens: '100', dPool: true, dPubsub: true, dNats: true, rtPython: true, rtBun: true, wakeup: true, bUnbatched: false, cStream: 'grouped', behavior: 'normal' });
+  for (const [id, value] of Object.entries(preset)) {
+    if ($(id).type === 'checkbox') $(id).checked = value;
+    else $(id).value = value;
+  }
+  chosenProfile = profile;
+  $('profile').value = profile;
+  $('profileHint').textContent = profile === 'baseline' ?
+    'Baseline: one local broker per design, without the replicated storage policy. The default is one app process.' :
+    'Replicated profile: separate local broker and app processes. A/B use Valkey asynchronous followers; C uses file-backed JetStream with three replicas. Presets: 2,500 and 5,000 clients, every design, Python and Bun.';
+}
+applyProfile('baseline');
+$('profile').onchange = () => { userPickedProfile = true; applyProfile($('profile').value); };
+async function action(path, config) {
+  const r = await fetch(path, config);
+  if (r.ok) return;
+  const json = await r.json().catch(() => ({}));
+  throw new Error(typeof json.detail === 'string' ? json.detail :
+    Array.isArray(json.detail) ? json.detail.map(x => x.msg).join('; ') : `Request failed (HTTP ${r.status})`);
+}
 $('startBtn').onclick = async () => {
+  if (submitting || st.running) return;
+  actionError = '';
   $('err').textContent = '';
-  const counts = $('counts').value.split(/[\s,]+/).map(Number).filter(n => n > 0);
+  const counts = $('counts').value.split(/[\s,]+/).filter(Boolean).map(Number);
+  const replicas = Number($('replicas').value);
   const designs = [['pool', 'dPool'], ['pubsub', 'dPubsub'], ['nats', 'dNats']].filter(([, id]) => $(id).checked).map(([d]) => d);
   const runtimes = [['python', 'rtPython'], ['bun', 'rtBun']].filter(([, id]) => $(id).checked).map(([r]) => r);
-  const r = await fetch('/api/sweep', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ counts, designs, runtimes, rate: +$('rate').value, tokens: +$('tokens').value, wakeup: $('wakeup').checked, b_unbatched: $('bUnbatched').checked, c_stream: $('cStream').value, behavior: $('behavior').value }) });
-  if (!r.ok) { $('err').textContent = (await r.json()).detail; return; }
-  poll();
+  const rate = Number($('rate').value), tokens = Number($('tokens').value);
+  if (!designs.length || !runtimes.length || !counts.length || counts.length > 20 || counts.some(n => !Number.isInteger(n) || n < 1 || n > 8000) ||
+      !Number.isInteger(replicas) || !$('replicas').checkValidity() || !Number.isInteger(tokens) || !rate || !$('rate').checkValidity() || !$('tokens').checkValidity()) {
+    actionError = 'Enter valid client counts, replica count, token settings, and select a design and runtime.';
+    $('err').textContent = actionError; return;
+  }
+  submitting = true; $('startBtn').disabled = true;
+  try {
+    await action('/api/sweep', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ profile: chosenProfile, replicas, counts, designs, runtimes, rate, tokens, wakeup: $('wakeup').checked, b_unbatched: $('bUnbatched').checked, c_stream: $('cStream').value, behavior: $('behavior').value }) });
+    await poll();
+  } catch (e) { actionError = e.message; $('err').textContent = actionError; }
+  finally { submitting = false; $('startBtn').disabled = !!st.running; }
 };
-$('stopBtn').onclick = () => fetch('/api/stop', { method: 'POST' });
+$('stopBtn').onclick = async () => {
+  try { await action('/api/stop', { method: 'POST' }); }
+  catch (e) { actionError = e.message; $('err').textContent = actionError; }
+};
 
 function renderSteps() {
   const el = $('steps'); el.innerHTML = '';
   const rts = st.runtimes && st.runtimes.length ? st.runtimes : ['python'];
   const plan = (st.counts || []).flatMap(n => (st.designs || []).flatMap(d => rts.map(rt => [n, d, rt])));
   const curIdx = plan.findIndex(([n, d, rt]) => n === st.current && d === st.current_design && rt === st.current_runtime);
+  const finished = runsWithFailures(sweeps.find(x => x.id === st.sweep_id));
   plan.forEach(([n, d, rt], i) => {
     const s = document.createElement('span');
-    s.className = 'step' + (i === curIdx ? ' cur' : (st.running ? i < curIdx : st.sweep_id) ? ' done' : '');
-    s.innerHTML = `<span class="sw ${D[d].k}"></span>${n.toLocaleString()} · ${D[d].k}` + (rts.length > 1 ? ' · ' + RT[rt].name : '') + (i === curIdx && st.run ? ' · ' + st.run.phase : '');
+    const outcome = finished.find(r => r.sessions === n && r.design === d && rtOf(r) === rt);
+    s.className = 'step' + (i === curIdx ? ' cur' : outcome ? ' done' : '');
+    if (i === curIdx) s.setAttribute('aria-current', 'step');
+    s.innerHTML = `<span class="sw ${D[d].k}"></span>${n.toLocaleString()} · ${D[d].k}` +
+      (rts.length > 1 ? ' · ' + RT[rt].name : '') + (i === curIdx && st.run ? ' · ' + st.run.phase : '') +
+      (outcome?.valid === false ? ' · invalid' : '');
     el.appendChild(s);
   });
 }
@@ -486,32 +541,6 @@ function resetPane(d, clients) {
   $('txt' + K).innerHTML = '<span class="caret"></span>';
   $('n' + K).textContent = '0';
   ['lag', 'p90', 'gap'].forEach(i => $(i + K).textContent = '–');
-}
-function watch(d, run, key) {
-  resetPane(d, st.current);
-  const P = panes[d], K = D[d].k;
-  P.key = key; P.live = true;
-  const es = new EventSource(run.server_url + '/stream/0');
-  es.onmessage = ev => {
-    const [, pub, , word] = ev.data.split('|');
-    const now = Date.now(), pubMs = Number(pub) / 1e6, lag = Math.max(0, now - pubMs);
-    if (P.t0 == null) P.t0 = pubMs;
-    P.n++; P.lags.push(lag); P.arr.push({ t: now - P.t0, lag });
-    if (P.last) P.maxGap = Math.max(P.maxGap, now - P.last);
-    P.last = now;
-    const box = $('txt' + K), caret = box.querySelector('.caret');
-    const w = document.createElement('span');
-    w.className = 'w' + (lag > 1000 ? ' vslow' : lag > 150 ? ' slow' : '');
-    w.textContent = word || '·';
-    box.insertBefore(w, caret);
-    box.scrollTop = box.scrollHeight;
-    $('n' + K).textContent = P.n; $('lag' + K).textContent = fmtMs(lag);
-    $('p90' + K).textContent = fmtMs(pctl(P.lags, 90)); $('gap' + K).textContent = fmtMs(P.maxGap);
-  };
-  const end = () => { es.close(); P.live = false; const c = box => box && box.querySelector('.caret'); const x = c($('txt' + K)); if (x) x.remove(); };
-  es.addEventListener('done', end);
-  es.onerror = end; // never let EventSource reconnect: it would replay the stream from the start
-  P.es = es;
 }
 function drawStrips() {
   for (const d of DESIGNS) {
@@ -539,7 +568,11 @@ function renderLive() {
     $('pane' + K).classList.toggle('on', isCur);
     if (isCur && run && ['connecting', 'streaming'].includes(run.phase)) {
       const key = st.sweep_id + ':' + st.current + ':' + d + ':' + st.current_runtime;
-      if (P.key !== key) { watch(d, run, key); P.rt = st.current_runtime; }
+      if (P.key !== key) {
+        resetPane(d, st.current);
+        P.key = key; P.rt = st.current_runtime;
+        $('txt' + K).textContent = 'No extra SSE observer during measurement. See the sampled session in Results.';
+      }
       pill.innerHTML = `<span class="dot live"></span> live · ${RT[st.current_runtime || 'python'].name} · ${st.current.toLocaleString()} clients`;
     } else if (isCur) {
       pill.innerHTML = `<span class="dot live"></span> ${run ? run.phase : 'preparing'} · ${RT[st.current_runtime || 'python'].name} · ${st.current.toLocaleString()} clients`;
@@ -554,66 +587,90 @@ function renderLive() {
   const tl = st.live || [], last = tl[tl.length - 1];
   if (st.running && last) {
     $('mAct').textContent = fmtN(last.active); $('mTps').textContent = fmtN(last.msgs_per_s);
-    $('mConn').textContent = last.redis_clients; $('mVcpu').textContent = Math.round(last.redis_cpu_pct) + '%';
-    $('mScpu').textContent = Math.round(last.server_cpu_pct) + '%'; $('mLag').textContent = fmtMs(last.loop_lag_max);
+    $('mConn').textContent = last.redis_clients; $('mVcpu').textContent = fmtPct(last.redis_cpu_pct);
+    $('mScpu').textContent = fmtPct(last.server_cpu_pct); $('mLag').textContent = fmtMs(last.loop_lag_max);
   }
 }
 
 /* ---------- results ---------- */
 let sweeps = [], charts = {}, shownSig = '';
-const view = { pct: 'p90', jank: 'clumped', res: 'vcpu', cmp: 'p90' };
+const view = { pct: 'p99', basis: null, jank: 'clumped', res: 'vcpu', cmp: 'p90' };
 const sel = $('sweepSel');
 sel.onchange = () => renderResults(true);
 
 async function loadSweeps() {
   sweeps = await (await fetch('/api/sweeps')).json();
   const cur = sel.value;
-  sel.innerHTML = sweeps.map(s => `<option value="${s.id}">${s.id} · ${s.rate} tok/s · ${(s.designs || ['pool']).map(d => D[d].k).join('+')} · ${(s.runtimes || ['python']).map(r => RT[r].name).join(' vs ')}${s.wakeup ? ' · A wake-up' : ''}${(s.designs || []).includes('pubsub') ? (s.b_unbatched ? ' · B unbatched' : ' · B batched') : ''}${(s.designs || []).includes('nats') ? ({single: ' · C shared stream', grouped: ' · C stream per 100 keys'}[s.c_stream] || ' · C stream per key') : ''}${{late: ' · clients join late', reload: ' · clients reload (Last-Event-ID)', overlap: ' · clients reload, old connection still open'}[s.behavior] || ''}</option>`).join('');
+  sel.replaceChildren(...sweeps.map(s => new Option(`${s.id} · ${PROFILE_LABEL[s.profile] || 'Baseline / historical'} · ${s.rate} tok/s · ${(s.designs || ['pool']).map(d => D[d].k).join('+')} · ${(s.runtimes || ['python']).map(r => RT[r].name).join(' vs ')}${s.wakeup ? ' · A wake-up' : ''}${(s.designs || []).includes('pubsub') ? (s.b_unbatched ? ' · B unbatched' : ' · B batched') : ''}${(s.designs || []).includes('nats') ? ({single: ' · C shared stream', grouped: ' · C stream per 100 keys'}[s.c_stream] || ' · C stream per key') : ''}${{late: ' · clients join late', post_done: ' · clients join after completion', reload: ' · clients reload (Last-Event-ID)', overlap: ' · clients reload, old connection still open'}[s.behavior] || ''}`, s.id)));
   if (cur && sweeps.some(s => s.id === cur)) sel.value = cur;
   renderResults(false);
 }
 
-const seg = (name, opts) => `<div class="seg" data-seg="${name}">${opts.map(([v, l]) => `<button data-v="${v}" class="${view[name] === v ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+const seg = (name, opts, selected = view[name]) => `<div class="seg" data-seg="${name}">${opts.map(([v, l]) => `<button data-v="${v}" class="${selected === v ? 'on' : ''}" aria-pressed="${selected === v}">${l}</button>`).join('')}</div>`;
+
+function runsWithFailures(sweep) {
+  const runs = (sweep?.runs || []).slice();
+  for (const error of sweep?.failures || []) {
+    const idx = runs.findIndex(r => r.sessions === error.sessions && r.design === error.design && rtOf(r) === error.runtime);
+    if (idx < 0) runs.push({ sessions: error.sessions, design: error.design, runtime: error.runtime, valid: false, failure: error.error });
+    else runs[idx] = { ...runs[idx], valid: false, failure: error.error };
+  }
+  return runs;
+}
 
 function renderResults(force) {
   const s = sweeps.find(x => x.id === sel.value) || sweeps[0];
   const body = $('resultsBody');
-  if (!s || !s.runs.length) { body.innerHTML = '<div class="card empty">' + (s ? 'This sweep has no finished runs yet.' : 'No sweeps yet. Run one above.') + '</div>'; shownSig = ''; return; }
-  const sig = s.id + ':' + s.runs.length + ':' + JSON.stringify(view);
+  const R = runsWithFailures(s);
+  if (!s || !R.length) { body.innerHTML = '<div class="card empty">' + (s ? 'This sweep has no finished runs yet.' : 'No sweeps yet. Run one above.') + '</div>'; shownSig = ''; return; }
+  const sig = s.id + ':' + R.length + ':' + (s.failures?.length || 0) + ':' + JSON.stringify(view);
   if (!force && sig === shownSig) return;
   shownSig = sig;
-  $('sweepMeta').textContent = `${s.rate} tokens/s per stream · ${s.tokens} tokens per answer${s.wakeup ? ' · A with wake-up fix' : ''}${(s.designs || []).includes('pubsub') ? (s.b_unbatched ? ' · B unbatched: one XREAD round trip per notification' : ' · B batched: pending sessions read in pipelined batches') : ''}${(s.designs || []).includes('nats') ? ({single: ' · C: one shared stream TOK for tok.>', grouped: ' · C: one stream TOK_G<g> and one consumer per 100 sessions'}[s.c_stream] || ' · C: one stream per session') : ''}${{late: ' · clients join late', reload: ' · clients reload (Last-Event-ID)', overlap: ' · clients reload, old connection still open'}[s.behavior] || ''}`;
-  const R = s.runs, counts = [...new Set(R.map(r => r.sessions))].sort((a, b) => a - b);
+  $('sweepMeta').textContent = `${PROFILE_LABEL[s.profile] || 'Baseline / historical'}${s.replicas ? ` · ${s.replicas} app replica${s.replicas === 1 ? '' : 's'}` : ''} · ${s.rate} tokens/s per stream · ${s.tokens} tokens per answer${s.wakeup ? ' · A with wake-up fix' : ''}${(s.designs || []).includes('pubsub') ? (s.b_unbatched ? ' · B unbatched: one XREAD round trip per notification' : ' · B batched: pending sessions read in pipelined batches') : ''}${(s.designs || []).includes('nats') ? ({single: ' · C: one shared stream TOK for tok.>', grouped: ' · C: one stream TOK_G<g> and one consumer per 100 sessions'}[s.c_stream] || ' · C: one stream per session') : ''}${{late: ' · clients join late', post_done: ' · clients join after completion', reload: ' · clients reload (Last-Event-ID)', overlap: ' · clients reload, old connection still open'}[s.behavior] || ''}`;
+  const counts = [...new Set(R.map(r => r.sessions))].sort((a, b) => a - b);
   // a "variant" is one design on one runtime: same hue per design, Python = solid/circle, Bun = dashed/diamond
   const designs = DESIGNS.flatMap(d => RUNTIMES.map(rt => ({ d, rt }))).filter(v => R.some(r => r.design === v.d && rtOf(r) === v.rt));
   const multiRt = new Set(designs.map(v => v.rt)).size > 1;
   const get = (v, n) => R.find(r => r.design === v.d && rtOf(r) === v.rt && r.sessions === n);
   const maxN = counts[counts.length - 1];
-  const tilePair = (fn, fmt) => `<div class="pair">${designs.map(v => { const r = get(v, maxN); return `<div><span class="sw ${D[v.d].k}"></span><span class="rt">${RT[v.rt].name}</span><span class="big">${r ? fmt(fn(r)) : '–'}</span></div>`; }).join('')}</div>`;
-  const lost = R.reduce((a, r) => a + r.loss.missing, 0);
+  const basis = view.basis || (R.some(r => r.scheduled_to_delivery_ms?.p99 != null) ? 'scheduled' : 'dispatch');
+  const tilePair = (fn, fmt) => `<div class="pair">${designs.map(v => { const r = get(v, maxN); return `<div><span class="sw ${D[v.d].k}"></span><span class="rt">${RT[v.rt].name}</span><span class="big">${r && r.valid !== false ? fmt(fn(r)) : '–'}</span></div>`; }).join('')}</div>`;
+  const lost = R.reduce((a, r) => a + (r.loss?.missing ?? 0), 0);
   body.innerHTML = `
     <div class="tiles">
-      <div class="card tile"><div class="k">p90 latency at ${maxN.toLocaleString()} clients</div>${tilePair(r => r.latency_ms.p90, fmtMs)}<div class="s">XADD → word shown in the browser</div></div>
-      <div class="card tile"><div class="k">tokens arriving in clumps at ${maxN.toLocaleString()}</div>${tilePair(r => r.jank.pct_tokens_bursted_lt_2ms, v => v.toFixed(0) + '%')}<div class="s">&lt; 2 ms after the previous word</div></div>
-      <div class="card tile"><div class="k">broker CPU at ${maxN.toLocaleString()} clients</div>${tilePair(r => r.redis.cpu_pct_avg, v => Math.round(v) + '%')}<div class="s">Valkey for A/B, NATS for C · % of one core</div></div>
-      <div class="card tile"><div class="k">tokens lost, all runs</div><div class="pair"><div><span class="big">${lost}</span></div></div><div class="s">of ${R.reduce((a, r) => a + r.loss.expected_tokens, 0).toLocaleString()} sent</div></div>
+      <div class="card tile"><div class="k">p90 latency at ${maxN.toLocaleString()} clients</div>${tilePair(r => r.latency_ms?.p90, fmtMs)}<div class="s">Publisher client handoff → complete SSE frame</div></div>
+      <div class="card tile"><div class="k">tokens arriving in clumps at ${maxN.toLocaleString()}</div>${tilePair(r => r.jank?.pct_tokens_bursted_lt_2ms, fmtPct)}<div class="s">&lt; 2 ms after the previous word</div></div>
+      <div class="card tile"><div class="k">broker CPU at ${maxN.toLocaleString()} clients</div>${tilePair(r => resourceValues(r).broker == null ? null : resourceValues(r).broker * 100, fmtPct)}<div class="s">Valkey for A/B, NATS for C · % of one core</div></div>
+      <div class="card tile"><div class="k">tokens lost, all runs</div><div class="pair"><div><span class="big">${lost}</span></div></div><div class="s">of ${R.reduce((a, r) => a + (r.loss?.expected_tokens ?? 0), 0).toLocaleString()} sent</div></div>
     </div>
+    <div class="card" style="margin-bottom:16px"><h3>Comparable summary by run</h3><ul class="err" id="runFailures" hidden></ul><div class="table-wrap"><table id="replicatedTbl"></table></div><div class="hint">Scheduled includes publisher lag; dispatch starts when the publisher hands the token to its broker client. Reported token rate is the measured publisher rate, not browser throughput. CPU is average cores over the resource sampling window; peak memory is summed process RSS, not cgroup usage. A dash means a measurement was absent or invalid.</div></div>
     <div class="grid2">
-      <div class="card chart-card"><div class="hd"><div><h3>Delivery latency vs client count</h3><p>XADD → word shown in the browser. Log scale.</p></div>${seg('pct', [['p50', 'p50'], ['p75', 'p75'], ['p90', 'p90'], ['p95', 'p95'], ['p99', 'p99']])}</div><div class="chart-box"><canvas id="cLat"></canvas></div></div>
+      <div class="card chart-card"><div class="hd"><div><h3>Delivery latency vs client count</h3><p>Each value ends at the complete SSE frame. Log scale.</p></div><div>${seg('basis', [['scheduled', 'scheduled'], ['dispatch', 'dispatch']], basis)}${seg('pct', [['p50', 'p50'], ['p75', 'p75'], ['p90', 'p90'], ['p95', 'p95'], ['p99', 'p99']])}</div></div><div class="chart-box"><canvas id="cLat"></canvas></div></div>
       <div class="card chart-card"><div class="hd"><div><h3>Jank vs client count</h3><p>Share of words that arrived clumped together or late.</p></div>${seg('jank', [['clumped', '< 2 ms gap'], ['late50', '> 50 ms late'], ['late250', '> 250 ms late']])}</div><div class="chart-box"><canvas id="cJank"></canvas></div></div>
     </div>
     <div class="grid2" style="margin-top:16px">
-      <div class="card chart-card"><div class="hd"><div><h3>Resources vs client count</h3><p>Average while streaming. Broker = Valkey for A/B, NATS for C; CPU as % of one core.</p></div>${seg('res', [['vcpu', 'broker CPU'], ['scpu', 'app CPU'], ['conns', 'broker conns']])}</div><div class="chart-box"><canvas id="cRes"></canvas></div></div>
+      <div class="card chart-card"><div class="hd"><div><h3>Resources vs client count</h3><p>Sampled app/broker process groups. Legacy CPU uses the older streaming window.</p></div>${seg('res', [['vcpu', 'broker cores'], ['scpu', 'app cores'], ['appMiB', 'app RSS'], ['brokerMiB', 'broker RSS'], ['combinedMiB', 'total RSS'], ['conns', 'broker conns']])}</div><div class="chart-box"><canvas id="cRes"></canvas></div></div>
       <div class="card chart-card"><div class="hd"><div><h3>One session's rhythm at each client count</h3><p>First 5 s of session #0: when each word was published and when it arrived through each design.</p></div></div><div id="strips"></div></div>
     </div>
     ${multiRt ? `<div class="card chart-card" style="margin-top:16px"><div class="hd"><div><h3>Python vs Bun, design by design</h3><p>Same design, same load and broker; only the app server's runtime changes.</p>
       <div class="cmp-key"><span><i style="background:var(--ink-2)"></i>Python · FastAPI</span><span><i style="border:2px solid var(--ink-2)"></i>Bun · TypeScript</span></div></div>
       ${seg('cmp', [['p50', 'p50'], ['p90', 'p90'], ['p99', 'p99'], ['clumped', 'clumped'], ['scpu', 'app CPU']])}</div>
       <div class="cmp-grid">${DESIGNS.filter(d => designs.some(v => v.d === d && v.rt === 'python') && designs.some(v => v.d === d && v.rt === 'bun')).map(d => `<div><h4><span class="sw ${D[d].k}"></span>${D[d].name}</h4><div class="chart-box"><canvas id="cmp${D[d].k}"></canvas></div><div class="cmp-x" id="cmpx${D[d].k}"></div></div>`).join('')}</div></div>` : ''}
-    <div class="card" style="margin-top:16px"><div class="table-wrap"><table id="tbl"></table></div><div class="hint">Producer lag p99 is how far the simulated LLM fell behind its own schedule. When it's high, the broker was pushing back on publishers, so tokens were published late and the latency figures look better than the user's real experience.</div></div>`;
+    <div class="card" style="margin-top:16px"><div class="table-wrap"><table id="tbl"></table></div><div class="hint">Producer lag p99 is how far the simulated LLM fell behind its own schedule. High producer lag can reflect local process contention, broker/client backpressure, or both; the handoff metric excludes this delay. Invalid or recovery runs do not publish live-delivery percentiles.</div></div>`;
   body.querySelectorAll('.seg').forEach(g => g.onclick = e => { const v = e.target.dataset.v; if (v) { view[g.dataset.seg] = v; renderResults(true); } });
 
+  const failureList = $('runFailures');
+  for (const r of R.filter(r => r.failure)) {
+    const li = document.createElement('li');
+    li.textContent = `${r.sessions.toLocaleString()} · ${D[r.design].k} · ${RT[rtOf(r)].name}: ${r.failure}`;
+    failureList.appendChild(li);
+  }
+  failureList.hidden = !failureList.childElementCount;
+  renderRunSummary(s, counts, designs, get);
+  renderStrips(counts, designs, get);
+  renderTable(counts, designs, get);
   Object.values(charts).forEach(c => c.destroy()); charts = {};
+  if (typeof Chart === 'undefined') return; // Results tables also work offline.
   Chart.defaults.animation = false;
   Chart.defaults.font.family = '"IBM Plex Sans", system-ui'; Chart.defaults.color = css('--ink-2');
   const grid = { color: css('--line') }, ink3 = css('--ink-3'), labels = counts.map(n => n.toLocaleString());
@@ -623,28 +680,33 @@ function renderResults(force) {
     scales: { x: { title: { display: true, text: 'concurrent clients', color: ink3 }, grid: { display: false } },
       y: { title: { display: true, text: yTitle, color: ink3 }, grid, border: { display: false }, ...y } }
   });
-  const series = fn => designs.map(v => ({ label: vLabel(v), data: counts.map(n => { const r = get(v, n); return r ? fn(r) : null; }),
+  const series = fn => designs.map(v => ({ label: vLabel(v), data: counts.map(n => { const r = get(v, n); return r && r.valid !== false ? fn(r) : null; }),
     borderColor: css(D[v.d].c), backgroundColor: v.rt === 'bun' ? css('--surface') : css(D[v.d].c), borderDash: RT[v.rt].dash,
     pointStyle: RT[v.rt].point, borderWidth: 2, pointRadius: v.rt === 'bun' ? 5 : 4, pointHoverRadius: 7, pointBorderWidth: 2, spanGaps: true }));
-  charts.lat = new Chart($('cLat'), { type: 'line', data: { labels, datasets: series(r => Math.max(0.1, r.latency_ms[view.pct])) },
-    options: opts(view.pct + ' latency', { type: 'logarithmic', ticks: { callback: v => [0.1, 1, 10, 100, 1000, 10000, 100000].includes(v) ? fmtMs(v) : '' } }, c => `${c.dataset.label}: ${fmtMs(c.raw)}`) });
-  const jk = { clumped: r => r.jank.pct_tokens_bursted_lt_2ms, late50: r => r.jank.pct_tokens_delayed_gt_50ms, late250: r => r.jank.pct_tokens_delayed_gt_250ms }[view.jank];
+  charts.lat = new Chart($('cLat'), { type: 'line', data: { labels, datasets: series(r => logValue((basis === 'scheduled' ? r.scheduled_to_delivery_ms : r.latency_ms)?.[view.pct])) },
+    options: opts(basis + ' ' + view.pct, { type: 'logarithmic', ticks: { callback: v => [0.1, 1, 10, 100, 1000, 10000, 100000].includes(v) ? fmtMs(v) : '' } }, c => `${c.dataset.label}: ${fmtMs(c.raw)}`) });
+  const jk = { clumped: r => r.jank?.pct_tokens_bursted_lt_2ms, late50: r => r.jank?.pct_tokens_delayed_gt_50ms, late250: r => r.jank?.pct_tokens_delayed_gt_250ms }[view.jank];
   charts.jank = new Chart($('cJank'), { type: 'line', data: { labels, datasets: series(jk) },
     options: opts('% of words', { min: 0, max: 100, ticks: { callback: v => v + '%' } }, c => `${c.dataset.label}: ${c.raw.toFixed(1)}%`) });
-  const rs = { vcpu: [r => r.redis.cpu_pct_avg, 'broker CPU %', true], scpu: [r => r.server.cpu_pct_avg, 'app CPU %', true], conns: [r => r.redis.max_connections, 'broker connections', false] }[view.res];
-  charts.res = new Chart($('cRes'), { type: 'line', data: { labels, datasets: series(rs[0]) },
-    options: opts(rs[1], rs[2] ? { min: 0, suggestedMax: 100, ticks: { callback: v => v + '%' } } : { min: 0 }, c => `${c.dataset.label}: ${Math.round(c.raw)}${rs[2] ? '%' : ''}`) });
+  const rs = {
+    vcpu: ['broker', 'broker CPU (cores)', 2], scpu: ['app', 'app CPU (cores)', 2],
+    appMiB: ['appMiB', 'app peak RSS (MiB)', 0], brokerMiB: ['brokerMiB', 'broker peak RSS (MiB)', 0],
+    combinedMiB: ['combinedMiB', 'total peak RSS (MiB)', 0], conns: [null, 'broker connections', 0],
+  }[view.res];
+  charts.res = new Chart($('cRes'), { type: 'line',
+    data: { labels, datasets: series(r => rs[0] ? resourceValues(r)[rs[0]] ?? null : r.redis?.max_connections ?? null) },
+    options: opts(rs[1], { min: 0 }, c => `${c.dataset.label}: ${Number(c.raw).toFixed(rs[2])}`) });
 
   if (multiRt) renderCmp(counts, get);
-  renderStrips(counts, designs, get);
-  renderTable(counts, designs, get);
 }
 
 // Python vs Bun: one small chart per design, bars per client count (Python filled, Bun outlined, same hue),
 // with the gap spelled out under each chart ("× lower" for latency, percentage points for shares).
 function renderCmp(counts, get) {
   const m = view.cmp, isLat = m.startsWith('p');
-  const val = r => !r ? null : isLat ? Math.max(0.1, r.latency_ms[m]) : m === 'clumped' ? r.jank.pct_tokens_bursted_lt_2ms : r.server.cpu_pct_avg;
+  const val = r => !r || r.valid === false ? null : isLat ? logValue(r.latency_ms?.[m])
+    : m === 'clumped' ? r.jank?.pct_tokens_bursted_lt_2ms ?? null
+    : resourceValues(r).app == null ? null : resourceValues(r).app * 100;
   const fmt = v => v == null ? '–' : isLat ? fmtMs(v) : (v < 10 ? v.toFixed(1) : Math.round(v)) + '%';
   const ink3 = css('--ink-3'), grid = { color: css('--line') };
   for (const d of DESIGNS) {
@@ -710,8 +772,62 @@ function resCell(r) {
   const R = r.resilience;
   if (!R) return '<td class="num" title="older run: per-session check not recorded">–</td>';
   const vs = Object.values(R), ok = vs.reduce((a, v) => a + v.complete, 0), n = vs.reduce((a, v) => a + v.sessions, 0);
-  const tip = Object.entries(R).map(([k, v]) => `${k}: ${v.complete}/${v.sessions} complete, ${v.missing_tokens} missing, ${v.duplicate_tokens} dup, ${v.out_of_order} out of order`).join('\n');
+  const tip = Object.entries(R).map(([k, v]) => `${k}: ${v.complete}/${v.sessions} complete, ${v.missing_tokens} missing, ${v.duplicate_tokens} dup, ${v.out_of_order} out of order${v.wrong_phase == null ? "" : `, ${v.wrong_phase} wrong phase`}`).join('\n');
   return `<td class="${ok < n ? 'num bad' : 'num'}" title="${tip}">${ok.toLocaleString()}/${n.toLocaleString()}</td>`;
+}
+
+function resourceValues(r) {
+  const group = r.resources;
+  if (group) {
+    if (!(group.samples > 1) || group.sample_errors || !Number.isFinite(group.sample_seconds) || group.sample_seconds <= 0) return {};
+    const cores = key => Number.isFinite(group.cpu_seconds?.[key]) ? group.cpu_seconds[key] / group.sample_seconds : null;
+    const mib = key => Number.isFinite(group.simultaneous_peak_rss_bytes?.[key]) ? group.simultaneous_peak_rss_bytes[key] / 1048576 : null;
+    return { app: cores('app'), broker: cores('broker'), appMiB: mib('app'), brokerMiB: mib('broker'), combinedMiB: mib('combined') };
+  }
+  // Historical counters have a streaming-only window. Never substitute them for replicated group data.
+  return { app: Number.isFinite(r.server?.cpu_pct_avg) ? r.server.cpu_pct_avg / 100 : null,
+    broker: Number.isFinite(r.redis?.cpu_pct_avg) ? r.redis.cpu_pct_avg / 100 : null, historical: true };
+}
+function renderRunSummary(sweep, counts, designs, get) {
+  const table = $('replicatedTbl');
+  table.innerHTML = '<thead><tr><th>clients</th><th>design/runtime</th><th>app connections by replica</th><th>scheduled p99</th><th>dispatch p99</th><th>offered / actual tok/s</th><th>app CPU (cores)</th><th>broker CPU (cores)</th><th>app peak MiB</th><th>broker peak MiB</th><th>total peak MiB</th><th>correctness</th></tr></thead><tbody></tbody>';
+  const body = table.tBodies[0];
+  const num = n => Number.isFinite(n) ? Math.round(n).toLocaleString() : '–';
+  const fixed = n => Number.isFinite(n) ? n.toFixed(2) : '–';
+  for (const n of counts) for (const v of designs) {
+    const r = get(v, n);
+    if (!r) continue;
+    const row = body.insertRow();
+    const cell = value => { const td = row.insertCell(); td.textContent = value; return td; };
+    const cpu = resourceValues(r);
+    const cmp = r.valid !== false && r.latency_comparable !== false;
+    const observed = r.connection_check?.observed_per_replica;
+    const check = r.loss || {};
+    const errors = [check.missing, check.duplicates, check.extra, check.sessions_with_errors];
+    const badge = r.valid === false ? 'Invalid' : r.valid === true ? 'Valid' : 'Historical';
+    cell(num(n));
+    const design = cell(vLabel(v));
+    const topology = r.broker_topology;
+    if (topology?.kind && Number.isInteger(topology.node_count)) {
+      const nodes = `${topology.node_count} broker node${topology.node_count === 1 ? '' : 's'}`;
+      design.textContent += ` · ${nodes}`;
+      design.title = [topology.kind, topology.storage, Number.isInteger(topology.stream_replicas) && `R${topology.stream_replicas}`, topology.placement].filter(Boolean).join(' · ');
+    }
+    cell(Array.isArray(observed) ? observed.map(num).join(' / ') : '–');
+    cell(cmp ? fmtMs(r.scheduled_to_delivery_ms?.p99) : '–');
+    cell(cmp ? fmtMs(r.latency_ms?.p99) : '–');
+    cell(`${num(sweep.rate * n)} / ${num(r.publisher_tokens_per_second)}`);
+    for (const key of ['app', 'broker']) {
+      const td = cell(fixed(cpu[key]));
+      if (cpu.historical) td.title = 'Legacy streaming-window process metric, not a sampled group total';
+    }
+    for (const key of ['appMiB', 'brokerMiB', 'combinedMiB']) cell(num(cpu[key]));
+    const verdict = cell(`${badge} · ${errors.map(num).join(' / ')}`);
+    verdict.title = 'Counts: missing tokens / duplicate tokens / extra tokens / sessions with errors' +
+      (Array.isArray(check.sample_errors) && check.sample_errors.length ? '\n' + check.sample_errors.join('\n') : '');
+    verdict.setAttribute('aria-label', `${badge}: ${num(check.missing)} missing, ${num(check.duplicates)} duplicate, ${num(check.extra)} extra, ${num(check.sessions_with_errors)} sessions with errors`);
+    if (r.valid === false || errors.some(x => x > 0)) verdict.className = 'num bad';
+  }
 }
 
 function renderTable(counts, designs, get) {
@@ -721,14 +837,14 @@ function renderTable(counts, designs, get) {
   <tr><th class="bl">p50</th><th>p75</th><th>p90</th><th>p95</th><th>p99</th><th>max</th><th class="bl">p75</th><th>p90</th><th>p99</th><th class="bl">clumped</th><th>&gt;50 ms</th><th class="bl">broker conns</th><th>broker CPU</th><th>app CPU</th><th class="bl">lag p99</th><th class="bl">lost</th><th>dupes</th><th title="sessions whose page showed the whole answer: each token once, in order, then done">complete</th></tr></thead><tbody>`;
   for (const n of counts) designs.forEach((v, j) => {
     const d = v.d, r = get(v, n); if (!r) return;
-    const L = r.latency_ms, G = r.jank.extra_gap_ms;
-    h += `<tr class="${j === 0 ? 'grpstart' : ''}"><td class="num">${j === 0 ? n.toLocaleString() : ''}</td><td><span class="sw ${D[d].k}"></span> ${D[d].k} <span class="rt">${RT[v.rt].name}</span></td>` +
+    const L = r.valid === false ? {} : r.latency_ms || {}, J = r.jank || {}, G = J.extra_gap_ms || {}, loss = r.loss || {}, broker = r.redis || {}, app = r.server || {}, confounds = r.confounds || {};
+    h += `<tr class="${j === 0 ? 'grpstart' : ''}"><td class="num">${j === 0 ? n.toLocaleString() : ''}</td><td><span class="sw ${D[d].k}"></span> ${D[d].k} <span class="rt">${RT[v.rt].name}</span>${r.valid === false ? ' <strong class="bad">invalid</strong>' : r.valid == null ? ' <span class="rt">historical</span>' : ""}</td>` +
       ['p50', 'p75', 'p90', 'p95', 'p99', 'max'].map((p, i) => `<td class="${cls(L[p], 150, 1000)}${i ? '' : ' bl'}">${fmtMs(L[p])}</td>`).join('') +
-      ['p75', 'p90', 'p99'].map((p, i) => `<td class="${cls(G[p], 50, 250)}${i ? '' : ' bl'}">${fmtMs(Math.max(0, G[p]))}</td>`).join('') +
-      `<td class="${cls(r.jank.pct_tokens_bursted_lt_2ms, 10, 50)} bl">${r.jank.pct_tokens_bursted_lt_2ms.toFixed(1)}%</td><td class="${cls(r.jank.pct_tokens_delayed_gt_50ms, 1, 10)}">${r.jank.pct_tokens_delayed_gt_50ms.toFixed(1)}%</td>` +
-      `<td class="num bl">${r.redis.max_connections}</td><td class="${cls(r.redis.cpu_pct_avg, 15, 50)}">${r.redis.cpu_pct_avg}%</td><td class="${cls(r.server.cpu_pct_avg, 70, 90)}">${r.server.cpu_pct_avg}%</td>` +
-      `<td class="${cls(r.confounds.publisher_sched_lag_ms_p99, 100, 1000)} bl">${fmtMs(r.confounds.publisher_sched_lag_ms_p99)}</td>` +
-      `<td class="${r.loss.missing ? 'num bad' : 'num'} bl">${r.loss.missing}</td><td class="num">${r.loss.duplicates}</td>${resCell(r)}</tr>`;
+      ['p75', 'p90', 'p99'].map((p, i) => `<td class="${cls(G[p], 50, 250)}${i ? '' : ' bl'}">${fmtMs(G[p] == null ? null : Math.max(0, G[p]))}</td>`).join('') +
+      `<td class="${cls(J.pct_tokens_bursted_lt_2ms, 10, 50)} bl">${fmtPct(J.pct_tokens_bursted_lt_2ms, 1)}</td><td class="${cls(J.pct_tokens_delayed_gt_50ms, 1, 10)}">${fmtPct(J.pct_tokens_delayed_gt_50ms, 1)}</td>` +
+      `<td class="num bl">${fmtN(broker.max_connections)}</td><td class="${cls(broker.cpu_pct_avg, 15, 50)}">${fmtPct(broker.cpu_pct_avg)}</td><td class="${cls(app.cpu_pct_avg, 70, 90)}">${fmtPct(app.cpu_pct_avg)}</td>` +
+      `<td class="${cls(confounds.publisher_sched_lag_ms_p99, 100, 1000)} bl">${fmtMs(confounds.publisher_sched_lag_ms_p99)}</td>` +
+      `<td class="${loss.missing ? 'num bad' : 'num'} bl">${fmtN(loss.missing)}</td><td class="num">${fmtN(loss.duplicates)}</td>${resCell(r)}</tr>`;
   });
   $('tbl').innerHTML = h + '</tbody>';
 }
@@ -744,10 +860,13 @@ let wasRunning = false;
 async function poll() {
   try {
     st = await (await fetch('/api/state')).json();
-    $('vk').innerHTML = `<span class="dot ${st.valkey ? 'ok' : 'bad'}"></span> Valkey 9.0.3 · native ${st.valkey ? 'up' : 'down (starts with the sweep)'}`;
-    $('nt').innerHTML = `<span class="dot ${st.nats ? 'ok' : 'bad'}"></span> NATS 2.12.15 · native ${st.nats ? 'up' : 'down (starts with the sweep)'}`;
-    $('startBtn').disabled = st.running; $('stopBtn').disabled = !st.running;
-    $('err').textContent = st.error || '';
+    const defaultProfile = st.default_profile || st.profile;
+    if (!userPickedProfile && defaultProfile === 'replicated' && chosenProfile === 'baseline') applyProfile('replicated');
+    const replicated = st.running ? st.profile === 'replicated' : chosenProfile === 'replicated';
+    $('vk').textContent = replicated ? 'Valkey · replicated profile' : `Valkey · baseline broker ${st.valkey ? 'up' : 'on demand'}`;
+    $('nt').textContent = replicated ? 'JetStream · file storage / R3' : `NATS · baseline broker ${st.nats ? 'up' : 'on demand'}`;
+    $('startBtn').disabled = st.running || submitting; $('stopBtn').disabled = !st.running;
+    $('err').textContent = actionError || st.error || '';
     liveSpan = 1000 * (Number($('tokens').value) || 100) / (Number($('rate').value) || 10) + 1500;
     renderSteps(); renderLive();
     if (st.running && sel.value !== st.sweep_id) { await loadSweeps(); sel.value = st.sweep_id; renderResults(true); }
