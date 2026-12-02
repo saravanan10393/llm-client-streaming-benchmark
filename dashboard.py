@@ -28,7 +28,7 @@ task: asyncio.Task | None = None
 state = {"running": False, "stop": False, "valkey": False, "nats": False, "sweep_id": None,
          "profile": "baseline", "replicas": 1, "counts": [], "designs": [], "runtimes": [],
          "current": None, "current_design": None, "current_runtime": None, "error": None,
-         "case_errors": [], "completed": 0}
+         "case_errors": [], "completed": 0, "browser_demo": False}
 
 
 class SweepReq(BaseModel):
@@ -41,6 +41,7 @@ class SweepReq(BaseModel):
     b_unbatched: bool = False
     c_stream: Literal["grouped", "per_key", "single"] = "grouped"
     coalesce: bool = False
+    browser_demo: bool = False
     behavior: Literal["normal", "late", "post_done", "reload", "overlap"] = "normal"
     profile: Literal["baseline", "replicated"] = "baseline"
     replicas: int | None = Field(default=None, ge=1, le=4)
@@ -166,6 +167,8 @@ async def run_case(d, sweep_id, req, n, design, rt):
                 args.append("--wakeup")
             if req.b_unbatched:
                 args.append("--pubsub-unbatched")
+            if req.browser_demo:
+                args.append("--browser-demo")
             if req.coalesce:
                 args.append("--coalesce")
             if state["stop"]:
@@ -252,7 +255,7 @@ async def start(req: SweepReq):
     sweep_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
     state.update(running=True, stop=False, sweep_id=sweep_id, profile=req.profile, replicas=req.replicas,
                  counts=req.counts, designs=req.designs, runtimes=req.runtimes, current=None, current_design=None,
-                 current_runtime=None, error=None, case_errors=[], completed=0)
+                 current_runtime=None, error=None, case_errors=[], completed=0, browser_demo=req.browser_demo)
     task = asyncio.create_task(run_sweep(sweep_id, req))
     return {"sweep_id": sweep_id}
 
@@ -268,7 +271,7 @@ async def lifespan(_app):
     autorun = os.getenv("SSE_DASHBOARD_AUTORUN")
     if autorun == "replicated":
         await start(SweepReq(counts=[2500, 5000], designs=list(DESIGNS), runtimes=list(RUNTIMES),
-                             profile="replicated", replicas=2, rate=10, tokens=100, wakeup=True))
+                             profile="replicated", replicas=2, rate=10, tokens=100, wakeup=True, browser_demo=True))
     elif autorun:
         raise RuntimeError("SSE_DASHBOARD_AUTORUN must be replicated or unset")
     try:

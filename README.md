@@ -25,6 +25,14 @@ Use **Stop** in the dashboard to end the sweep. Running `./start.sh` without the
 opens the same dashboard without starting load; choose cases and **Baseline** or
 **Replicated** there. Results stay under `results/sweeps/`.
 
+The **Live** panel opens one real browser SSE connection per active case and
+shows the same answer as a measured session, word by word. Keep one dashboard
+tab open from the start of the case: the demo slot is used once per case.
+The extra connection is listed separately from the measured clients and does not
+supply benchmark latency or correctness samples. It still uses real app
+resources. For comparisons with no observer overhead, open the dashboard with
+`./start.sh`, select the preset, then turn off **Live demo: 1 extra browser client**.
+
 The script supports macOS and Linux and installs local dependencies as needed:
 uv/Python 3.12, Bun, Valkey 9.0.8 and NATS 2.15.0. You need standard build tools
 (Xcode Command Line Tools on macOS, a compiler and make on Linux). First setup
