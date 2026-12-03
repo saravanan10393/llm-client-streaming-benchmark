@@ -16,6 +16,7 @@ from nats.js.api import RetentionPolicy, StorageType
 from nats.js.errors import NotFoundError
 
 CONCURRENCY = 100
+PROVISION_CONCURRENCY = 12
 SHARED = "TOK"
 GROUP = 100
 
@@ -49,16 +50,28 @@ async def run(action: str, n: int, url: str, layout: str = "grouped", *,
     settings = dict(storage=StorageType(storage), retention=RetentionPolicy.LIMITS,
                     num_replicas=replicas, max_age=max_age_s)
     nc = await nats.connect(url)
-    js = nc.jetstream()
-    sem = asyncio.Semaphore(CONCURRENCY)
+    js = nc.jetstream(timeout=5)
+    sem = asyncio.Semaphore(PROVISION_CONCURRENCY)
+
+    async def request(op, *args, **kwargs):
+        # Retrying a create with identical configuration or a delete on this
+        # disposable stream is safe if its first reply timed out.
+        for attempt in range(3):
+            try:
+                return await op(*args, **kwargs)
+            except nats.errors.TimeoutError:
+                if attempt == 2:
+                    raise
+                await asyncio.sleep(0.2)
+
     if layout == "single":
         t = time.time()
         try:
-            await js.delete_stream(SHARED)
+            await request(js.delete_stream, SHARED)
         except NotFoundError:
             pass
         if action == "create":
-            await js.add_stream(name=SHARED, subjects=["tok.>"], **settings)
+            await request(js.add_stream, name=SHARED, subjects=["tok.>"], **settings)
         print(f"{action}d 1 shared stream ({n} subjects) in {time.time() - t:.2f}s", flush=True)
         await nc.close()
         return time.time() - t
@@ -69,10 +82,10 @@ async def run(action: str, n: int, url: str, layout: str = "grouped", *,
         name, subjects = (group_stream(i), group_subjects(i, n)) if grouped else (stream_name(i), [subject(i)])
         async with sem:
             if action == "create":
-                await js.add_stream(name=name, subjects=subjects, **settings)
+                await request(js.add_stream, name=name, subjects=subjects, **settings)
             else:
                 try:
-                    await js.delete_stream(name)
+                    await request(js.delete_stream, name)
                 except NotFoundError:
                     pass
 

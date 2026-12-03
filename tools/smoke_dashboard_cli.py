@@ -73,6 +73,7 @@ def main():
         try:
             initial = eventually(lambda: (s if (s := call("/api/state")).get("sweep_id") else None), process, 240)
             assert initial["counts"] == [2500, 5000] and initial["profile"] == "replicated", initial
+            assert initial["nats_stream_replicas"] == 1, initial
             assert len(initial["designs"]) == 3 and len(initial["runtimes"]) == 2 and initial["browser_demo"], initial
             assert "Replicated" in call("/")
             call("/api/stop", {})
@@ -112,13 +113,24 @@ def main():
                 assert resources["processes"] == {"app": 2, "broker": 3}, resources
                 assert topology["profile"] == "replicated" and topology["node_count"] == 3, topology
                 if data["args"]["design"] == "nats":
-                    assert topology["storage"] == "file" and topology["stream_replicas"] == 3, topology
+                    assert topology["storage"] == "file" and topology["stream_replicas"] == 1, topology
+                    assert data["args"]["nats_storage"] == "file" and data["args"]["nats_replicas"] == 1
                 else:
                     assert topology["member_roles"] == ["primary", "async follower", "async follower"], topology
                 assert resources["simultaneous_peak_rss_bytes"]["combined"] > 0
+            # The file R3 control stays selectable without changing Valkey or the node count.
+            payload.update(designs=["nats"], runtimes=["bun"], browser_demo=False, nats_stream_replicas=3)
+            r3 = call("/api/sweep", payload)["sweep_id"]
+            end = eventually(lambda: (s if not (s := call("/api/state"))["running"] else None), process, 60)
+            assert not end["error"] and end["nats_stream_replicas"] == 3, end
+            lane = ROOT / "results" / "sweeps" / r3 / "nats-bun-n120"
+            result = json.loads((lane / "result.json").read_text())
+            topology = json.loads((lane / "broker_topology.json").read_text())
+            assert topology["node_count"] == 3 and topology["stream_replicas"] == 3
+            assert result["valid"] and result["args"]["nats_replicas"] == 3 and result["args"]["nats_storage"] == "file"
             # UI reads the history API, not the raw on-disk run path.
             assert sid in json.dumps(call("/api/sweeps"))
-            print("Replicated CLI auto-start, Stop and one incremental demo stream plus 120 measured connections in each of six lanes passed.")
+            print("Replicated CLI auto-start, Stop and one incremental demo stream plus 120 measured connections in each of six lanes passed; file R3 control passed.")
         except BaseException:
             log.seek(0)
             print(log.read().decode(errors="replace")[-20000:])

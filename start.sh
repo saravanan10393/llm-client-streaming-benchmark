@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Install native dependencies and run the existing local dashboard.
 # ./start.sh               open the dashboard without starting a sweep
-# ./start.sh --replicated  open it and start the 2,500/5,000-client A/B/C sweep
+# ./start.sh --replicated     start the 2,500/5,000-client A/B/C sweep (C: file R1)
+# ./start.sh --replicated-r3  start the same sweep with C: file R3
 # ./start.sh --setup       check/install dependencies, then exit
 # PORT=9000 NO_OPEN=1 ./start.sh
 set -euo pipefail
@@ -19,8 +20,8 @@ ok()   { printf '    \033[32mok\033[0m %s\n' "$*"; }
 die()  { printf '\033[1;31mxx\033[0m %s\n' "$*" >&2; exit 1; }
 
 mode=${1:-}
-case "$mode" in ""|--replicated|--setup) ;; *) die "usage: ./start.sh [--replicated|--setup]" ;; esac
-[[ $# -le 1 ]] || die "usage: ./start.sh [--replicated|--setup]"
+case "$mode" in ""|--replicated|--replicated-r3|--setup) ;; *) die "usage: ./start.sh [--replicated|--replicated-r3|--setup]" ;; esac
+[[ $# -le 1 ]] || die "usage: ./start.sh [--replicated|--replicated-r3|--setup]"
 case $(uname -s) in
   Darwin) PLATFORM=darwin; JOBS=$(sysctl -n hw.ncpu) ;;
   Linux) PLATFORM=linux; JOBS=$(getconf _NPROCESSORS_ONLN) ;;
@@ -118,15 +119,17 @@ if [[ "$soft_fds" =~ ^[0-9]+$ ]] && (( soft_fds < 10000 )); then
 fi
 
 # Explicit mode is the only command that starts a sweep on launch.
-if [[ "$mode" == --replicated ]]; then
-  export SSE_DASHBOARD_AUTORUN=replicated
+if [[ "$mode" == --replicated || "$mode" == --replicated-r3 ]]; then
+  export SSE_DASHBOARD_AUTORUN="${mode#--}"
 fi
 if command -v lsof >/dev/null && lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
   die "port $PORT is already in use. Use PORT=<free port> ./start.sh"
 fi
 url="http://127.0.0.1:$PORT"
 say "Dashboard on $url (Ctrl-C to stop)"
-if [[ "$mode" == --replicated ]]; then say "Starting replicated A/B/C on Python and Bun at 2,500 and 5,000 clients."; fi
+if [[ "$mode" == --replicated || "$mode" == --replicated-r3 ]]; then
+  say "Starting A/B/C with three broker nodes, Python and Bun, at 2,500 and 5,000 clients."
+fi
 if [[ -z ${NO_OPEN:-} ]]; then
   (
     for _ in $(seq 60); do

@@ -10,7 +10,7 @@ private service images, broker durability, ingress authorization and production 
 
 ## Run the replicated benchmark locally
 
-From a checkout on `main`, one command starts the benchmark and opens the existing dashboard:
+From a checkout, one command starts the benchmark and opens the existing dashboard:
 
 ```bash
 ./start.sh --replicated
@@ -19,7 +19,12 @@ From a checkout on `main`, one command starts the benchmark and opens the existi
 Open [http://127.0.0.1:8091](http://127.0.0.1:8091) if the browser does not open automatically.
 This starts the full **2,500 and 5,000-client** sweep of A, B and C on Bun and Python:
 two app replicas; A and B each with one Valkey primary plus two asynchronous replicas;
-C with grouped, file-backed JetStream on three nodes. The tests run sequentially
+C with grouped, file-backed JetStream on three nodes and **one copy per stream (R1)**.
+The three nodes share stream placement, not stream data: one broker's outage
+makes its own streams unavailable until it returns with the same volume.
+For the file R3 control, run `./start.sh --replicated-r3` or choose **R3** in
+the replicated dashboard. Neither benchmark setting changes production deployment
+configuration. The tests run sequentially
 against disposable localhost fixtures, not an existing production broker.
 Use **Stop** in the dashboard to end the sweep. Running `./start.sh` without the flag
 opens the same dashboard without starting load; choose cases and **Baseline** or

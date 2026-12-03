@@ -22,7 +22,9 @@ def allocate_ports(count):
         return [sock.getsockname()[1] for sock in reservations]
 
 
-def run_fixture(work, design, profile):
+def run_fixture(work, design, profile, stream_replicas=1):
+    if stream_replicas not in (1, 3) or (stream_replicas == 3 and profile != "replicated"):
+        raise ValueError("R3 requires the three-broker profile")
     work.mkdir(mode=0o700, exist_ok=False)
     if any(c in str(work) for c in ('"', '\\', '\n', '\r')):
         raise ValueError("unsupported benchmark work directory characters")
@@ -78,7 +80,7 @@ jetstream {{
                            for port in monitor)
             wait_until(nats_ready, "JetStream health and cluster election", kids)
             info.update(kind="jetstream", member_roles=["jetstream"] * count, storage="file" if count > 1 else "memory",
-                        stream_replicas=count, nats_urls=[f"nats://127.0.0.1:{p}" for p in client],
+                        stream_replicas=stream_replicas, nats_urls=[f"nats://127.0.0.1:{p}" for p in client],
                         nats_monitor=f"http://127.0.0.1:{monitor[0]}")
         else:
             ports = allocate_ports(count)
@@ -135,5 +137,7 @@ if __name__ == "__main__":
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--design", choices=("pool", "pubsub", "nats"), required=True)
     parser.add_argument("--profile", choices=("baseline", "replicated"), required=True)
+    parser.add_argument("--stream-replicas", type=int, choices=(1, 3), default=1,
+                        help="stream copies, independent of broker node count (default: R1)")
     args = parser.parse_args()
-    run_fixture(args.work_dir.resolve(), args.design, args.profile)
+    run_fixture(args.work_dir.resolve(), args.design, args.profile, args.stream_replicas)

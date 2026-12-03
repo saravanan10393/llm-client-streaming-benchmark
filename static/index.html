@@ -59,6 +59,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: v
 /* controls */
 .controls { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-end; }
 .field { display: flex; flex-direction: column; gap: 5px; }
+.field[hidden] { display: none; }
 .field label, .field .lbl { font-size: 12px; color: var(--ink-2); }
 .field input[type=text], .field input[type=number] { font: 14px "IBM Plex Mono", monospace; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg); color: var(--ink); }
 .controls #profile { min-height: 36px; }
@@ -191,6 +192,10 @@ select { font: 14px "IBM Plex Sans", sans-serif; padding: 6px 8px; border-radius
       <div class="field"><label for="profile">Benchmark profile</label><select id="profile">
         <option value="baseline">Single-node baseline</option>
         <option value="replicated">Replicated brokers</option>
+      </select></div>
+      <div class="field" id="natsReplicaField" hidden><label for="natsReplicas">JetStream copies per stream</label><select id="natsReplicas">
+        <option value="1">R1 · one copy (default)</option>
+        <option value="3">R3 · three copies</option>
       </select></div>
       <div class="field"><label for="replicas">App replicas</label><input id="replicas" type="number" value="1" min="1" max="4"></div>
       <div class="field"><label for="counts">Client connections</label><input id="counts" type="text" value="250, 1000, 2500, 5000"></div>
@@ -465,21 +470,22 @@ const vLabel = v => `${D[v.d].k} · ${RT[v.rt].name}`;
 let st = {};
 const PROFILE_LABEL = {baseline: 'Single-node baseline', replicated: 'Replicated brokers'};
 let chosenProfile = 'baseline', userPickedProfile = false, submitting = false, actionError = '';
-const presetIds = ['counts', 'replicas', 'rate', 'tokens', 'dPool', 'dPubsub', 'dNats', 'rtPython', 'rtBun', 'wakeup', 'bUnbatched', 'cStream', 'behavior'];
+const presetIds = ['counts', 'replicas', 'rate', 'tokens', 'dPool', 'dPubsub', 'dNats', 'rtPython', 'rtBun', 'wakeup', 'bUnbatched', 'cStream', 'behavior', 'natsReplicas'];
 const profileValues = {};
 function applyProfile(profile) {
   profileValues[chosenProfile] = Object.fromEntries(presetIds.map(id => [id, $(id).type === 'checkbox' ? $(id).checked : $(id).value]));
   const preset = profileValues[profile] || (profile === 'baseline' ? { counts: '250, 1000, 2500, 5000', replicas: '1', rtBun: false, wakeup: false } :
-    { counts: '2500, 5000', replicas: '2', rate: '10', tokens: '100', dPool: true, dPubsub: true, dNats: true, rtPython: true, rtBun: true, wakeup: true, bUnbatched: false, cStream: 'grouped', behavior: 'normal' });
+    { counts: '2500, 5000', replicas: '2', rate: '10', tokens: '100', dPool: true, dPubsub: true, dNats: true, rtPython: true, rtBun: true, wakeup: true, bUnbatched: false, cStream: 'grouped', behavior: 'normal', natsReplicas: '1' });
   for (const [id, value] of Object.entries(preset)) {
     if ($(id).type === 'checkbox') $(id).checked = value;
     else $(id).value = value;
   }
   chosenProfile = profile;
   $('profile').value = profile;
+  $('natsReplicaField').hidden = profile !== 'replicated';
   $('profileHint').textContent = profile === 'baseline' ?
     'Baseline: one local broker per design, without the replicated storage policy. The default is one app process.' :
-    'Replicated profile: separate local broker and app processes. A/B use Valkey asynchronous followers; C uses file-backed JetStream with three replicas. Presets: 2,500 and 5,000 clients, every design, Python and Bun.';
+    'Replicated profile: separate local broker and app processes. A/B use Valkey asynchronous followers; C uses three JetStream nodes with file storage and one copy per stream by default. Choose R3 to test broker failover. Presets: 2,500 and 5,000 clients, every design, Python and Bun.';
 }
 applyProfile('baseline');
 $('profile').onchange = () => { userPickedProfile = true; applyProfile($('profile').value); };
@@ -507,7 +513,7 @@ $('startBtn').onclick = async () => {
   submitting = true; $('startBtn').disabled = true;
   try {
     await action('/api/sweep', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ profile: chosenProfile, replicas, counts, designs, runtimes, rate, tokens, wakeup: $('wakeup').checked, b_unbatched: $('bUnbatched').checked, c_stream: $('cStream').value, behavior: $('behavior').value, browser_demo: $('browserDemo').checked }) });
+      body: JSON.stringify({ profile: chosenProfile, replicas, nats_stream_replicas: chosenProfile === 'replicated' ? Number($('natsReplicas').value) : 1, counts, designs, runtimes, rate, tokens, wakeup: $('wakeup').checked, b_unbatched: $('bUnbatched').checked, c_stream: $('cStream').value, behavior: $('behavior').value, browser_demo: $('browserDemo').checked }) });
     await poll();
   } catch (e) { actionError = e.message; $('err').textContent = actionError; }
   finally { submitting = false; $('startBtn').disabled = !!st.running; }
@@ -685,7 +691,7 @@ function renderResults(force) {
   const sig = s.id + ':' + R.length + ':' + (s.failures?.length || 0) + ':' + JSON.stringify(view);
   if (!force && sig === shownSig) return;
   shownSig = sig;
-  $('sweepMeta').textContent = `${PROFILE_LABEL[s.profile] || 'Baseline / historical'}${s.replicas ? ` · ${s.replicas} app replica${s.replicas === 1 ? '' : 's'}` : ''} · ${s.rate} tokens/s per stream · ${s.tokens} tokens per answer${s.wakeup ? ' · A with wake-up fix' : ''}${(s.designs || []).includes('pubsub') ? (s.b_unbatched ? ' · B unbatched: one XREAD round trip per notification' : ' · B batched: pending sessions read in pipelined batches') : ''}${(s.designs || []).includes('nats') ? ({single: ' · C: one shared stream TOK for tok.>', grouped: ' · C: one stream TOK_G<g> and one consumer per 100 sessions'}[s.c_stream] || ' · C: one stream per session') : ''}${{late: ' · clients join late', post_done: ' · clients join after completion', reload: ' · clients reload (Last-Event-ID)', overlap: ' · clients reload, old connection still open'}[s.behavior] || ''}`;
+  $('sweepMeta').textContent = `${PROFILE_LABEL[s.profile] || 'Baseline / historical'}${s.replicas ? ` · ${s.replicas} app replica${s.replicas === 1 ? '' : 's'}` : ''} · ${s.rate} tokens/s per stream · ${s.tokens} tokens per answer${s.wakeup ? ' · A with wake-up fix' : ''}${(s.designs || []).includes('pubsub') ? (s.b_unbatched ? ' · B unbatched: one XREAD round trip per notification' : ' · B batched: pending sessions read in pipelined batches') : ''}${(s.designs || []).includes('nats') ? ({single: ' · C: one shared stream TOK for tok.>', grouped: ' · C: one stream TOK_G<g> and one consumer per 100 sessions'}[s.c_stream] || ' · C: one stream per session') + (s.profile === 'replicated' && s.nats_stream_replicas ? ` · C storage: file R${s.nats_stream_replicas} on 3 nodes` : '') : ''}${{late: ' · clients join late', post_done: ' · clients join after completion', reload: ' · clients reload (Last-Event-ID)', overlap: ' · clients reload, old connection still open'}[s.behavior] || ''}`;
   const counts = [...new Set(R.map(r => r.sessions))].sort((a, b) => a - b);
   // a "variant" is one design on one runtime: same hue per design, Python = solid/circle, Bun = dashed/diamond
   const designs = DESIGNS.flatMap(d => RUNTIMES.map(rt => ({ d, rt }))).filter(v => R.some(r => r.design === v.d && rtOf(r) === v.rt));
@@ -920,10 +926,14 @@ async function poll() {
   try {
     st = await (await fetch('/api/state')).json();
     const defaultProfile = st.default_profile || st.profile;
-    if (!userPickedProfile && defaultProfile === 'replicated' && chosenProfile === 'baseline') applyProfile('replicated');
+    if (!userPickedProfile && defaultProfile === 'replicated' && chosenProfile === 'baseline') {
+      applyProfile('replicated');
+      $('natsReplicas').value = String(st.nats_stream_replicas || 1);
+    }
     const replicated = st.running ? st.profile === 'replicated' : chosenProfile === 'replicated';
     $('vk').textContent = replicated ? 'Valkey · replicated profile' : `Valkey · baseline broker ${st.valkey ? 'up' : 'on demand'}`;
-    $('nt').textContent = replicated ? 'JetStream · file storage / R3' : `NATS · baseline broker ${st.nats ? 'up' : 'on demand'}`;
+    const jsCopies = st.running ? st.nats_stream_replicas : Number($('natsReplicas').value);
+    $('nt').textContent = replicated ? `JetStream · 3 nodes / file R${jsCopies || 1}` : `NATS · baseline broker ${st.nats ? 'up' : 'on demand'}`;
     $('startBtn').disabled = st.running || submitting; $('stopBtn').disabled = !st.running;
     $('err').textContent = actionError || st.error || '';
     liveSpan = 1000 * (Number($('tokens').value) || 100) / (Number($('rate').value) || 10) + 1500;

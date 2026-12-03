@@ -26,7 +26,7 @@ DESIGNS = ("pool", "pubsub", "nats")
 proc: asyncio.subprocess.Process | None = None
 task: asyncio.Task | None = None
 state = {"running": False, "stop": False, "valkey": False, "nats": False, "sweep_id": None,
-         "profile": "baseline", "replicas": 1, "counts": [], "designs": [], "runtimes": [],
+         "profile": "baseline", "replicas": 1, "nats_stream_replicas": 1, "counts": [], "designs": [], "runtimes": [],
          "current": None, "current_design": None, "current_runtime": None, "error": None,
          "case_errors": [], "completed": 0, "browser_demo": False}
 
@@ -45,6 +45,7 @@ class SweepReq(BaseModel):
     behavior: Literal["normal", "late", "post_done", "reload", "overlap"] = "normal"
     profile: Literal["baseline", "replicated"] = "baseline"
     replicas: int | None = Field(default=None, ge=1, le=4)
+    nats_stream_replicas: Literal[1, 3] = 1
 
 
 def run_dir(design: str, runtime: str, n: int) -> str:
@@ -140,6 +141,7 @@ async def run_case(d, sweep_id, req, n, design, rt):
                 fixture = await asyncio.create_subprocess_exec(
                     sys.executable, str(HERE / "tools" / "dashboard_brokers.py"),
                     "--work-dir", str(state_dir), "--design", design, "--profile", req.profile,
+                    "--stream-replicas", str(req.nats_stream_replicas),
                     cwd=HERE, env=env, stdout=log, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
             broker = await fixture_ready(fixture, state_dir / "topology.json")
             if broker is None:
@@ -250,11 +252,13 @@ async def start(req: SweepReq):
     if not req.designs or not req.runtimes:
         raise HTTPException(400, "choose at least one design and one runtime")
     req.replicas = req.replicas or (2 if req.profile == "replicated" else 1)
+    if req.nats_stream_replicas == 3 and req.profile != "replicated":
+        raise HTTPException(400, "JetStream R3 requires the three-broker profile")
     if req.profile == "replicated" and "nats" in req.designs and req.c_stream == "per_key" and max(req.counts) > 200:
         raise HTTPException(400, "replicated per-key JetStream is limited to 200 sessions; use grouped layout for larger runs")
     sweep_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8]
     state.update(running=True, stop=False, sweep_id=sweep_id, profile=req.profile, replicas=req.replicas,
-                 counts=req.counts, designs=req.designs, runtimes=req.runtimes, current=None, current_design=None,
+                 nats_stream_replicas=req.nats_stream_replicas, counts=req.counts, designs=req.designs, runtimes=req.runtimes, current=None, current_design=None,
                  current_runtime=None, error=None, case_errors=[], completed=0, browser_demo=req.browser_demo)
     task = asyncio.create_task(run_sweep(sweep_id, req))
     return {"sweep_id": sweep_id}
@@ -269,11 +273,12 @@ async def stop():
 @asynccontextmanager
 async def lifespan(_app):
     autorun = os.getenv("SSE_DASHBOARD_AUTORUN")
-    if autorun == "replicated":
+    if autorun in ("replicated", "replicated-r3"):
         await start(SweepReq(counts=[2500, 5000], designs=list(DESIGNS), runtimes=list(RUNTIMES),
-                             profile="replicated", replicas=2, rate=10, tokens=100, wakeup=True, browser_demo=True))
+                             profile="replicated", replicas=2, rate=10, tokens=100, wakeup=True, browser_demo=True,
+                             nats_stream_replicas=3 if autorun == "replicated-r3" else 1))
     elif autorun:
-        raise RuntimeError("SSE_DASHBOARD_AUTORUN must be replicated or unset")
+        raise RuntimeError("SSE_DASHBOARD_AUTORUN must be replicated, replicated-r3 or unset")
     try:
         yield
     finally:
